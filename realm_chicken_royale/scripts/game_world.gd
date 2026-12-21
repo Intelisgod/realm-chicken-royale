@@ -4284,7 +4284,7 @@ func find_nearest_interaction(pos: Vector3, max_range: float) -> Dictionary:
 		if best_node is ForgeStation and is_instance_valid(local_player) and (best_node as ForgeStation).can_stoke_bellows(local_player.entity_id, local_player.team_id):
 			prompt = GameConfig.tr_keyed("[{interact}] Stoke Forge Bellows (-2s!)", "[{interact}] เร่งไฟเตาหลอม (-2 วิ!)")
 		elif best_node.has_method("get_prompt_text"):
-			prompt = String(best_node.call("get_prompt_text"))
+			prompt = String(best_node.call("get_prompt_text", local_player)) if best_node is LootPickup else String(best_node.call("get_prompt_text"))
 		elif best_node.has_meta("regional_shrine_id"):
 			var sid := String(best_node.get_meta("regional_shrine_id"))
 			var sp := get_regional_shrine_spec(sid)
@@ -4427,7 +4427,7 @@ func _spawn_projectile_local(owner_id: int, owner_team: int, origin: Vector3, ve
 		proj.set("is_crit", true)
 	proj.damage = dmg
 	if is_instance_valid(owner_c) and ptype in ["axe", "arcane", "sniper", "arrow"]:
-		proj.base_weapon_dmg = float(owner_c.get_class_def()["damage"])
+		proj.base_weapon_dmg = float(owner_c.get_weapon_def()["damage"])
 	proj.velocity = vel
 	proj.gravity_accel = grav
 	proj.splash_radius = splash
@@ -5557,7 +5557,7 @@ func on_combatant_eliminated(victim: Combatant, killer_id: int) -> void:
 	# Drop Chicken Trophy + Weapon + Shards
 	var pos := victim.global_position
 	_spawn_pickup_authority(pos + Vector3(0.8, 0, 0.4), "chicken_trophy", victim.class_id, 3, 50)
-	_spawn_pickup_authority(pos + Vector3(-0.8, 0, 0.4), "weapon", victim.class_id, maxi(1, victim.weapon_rarity), 0)
+	_spawn_pickup_authority(pos + Vector3(-0.8, 0, 0.4), "weapon", victim.get_weapon_class(), maxi(1, victim.weapon_rarity), 0)
 	_spawn_pickup_authority(pos + Vector3(0.0, 0, -0.9), "potion_armor", victim.class_id, 1, 1)
 
 	var kname: String = killer.display_name if killer != null else WorldBoss.resolve_killer_display_name(killer_id, dynamic_phase3_boss)
@@ -6148,7 +6148,7 @@ func is_pickup_auto_eligible(actor: Combatant, p: LootPickup) -> bool:
 		"potion_armor":
 			return actor.armor_potions < 5
 		"weapon":
-			return p.class_id == actor.class_id and p.rarity > actor.weapon_rarity
+			return p.class_id == actor.get_weapon_class() and p.rarity > actor.weapon_rarity
 		"ability_upgrade":
 			return p.rarity > actor.ability_rarity
 		_:

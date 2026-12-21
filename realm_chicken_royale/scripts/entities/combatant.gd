@@ -145,7 +145,10 @@ var class_id: String = "warrior":
 			_bloodforge_kb_icd = 0.0
 			_windseeker_shot_timer = 0.0
 			_shadow_exec_shot_timer = 0.0
+			weapon_class = ""
 		class_id = v
+## Weapon type held (a CLASSES key; "" = the class's own). Any class can carry any weapon type picked up with E.
+var weapon_class: String = ""
 var gender: String = "female"
 var outfit_id: String = "class_default"
 var skin_id: String = "royal_azure"
@@ -515,6 +518,12 @@ var _bone_overlay_applied: Dictionary = {}
 var _bone_pose_after_overlay: Dictionary = {}
 var _is_upper_body_blending: bool = false
 var _upper_body_blend_weight: float = 0.0
+# Swim pose (GTA-style): front-crawl when moving (body near-horizontal, alternating arm strokes, run clip = flutter
+# kick), treading water when still. Driven from position so remote players show it too.
+const SWIM_BODY_PITCH := 1.38  # rad the body tips forward while crawling
+var _swim_w: float = 0.0
+var _swim_move_w: float = 0.0
+var _swim_phase: float = 0.0
 var _upper_body_recoil_kick: float = 0.0
 var _upper_body_swing_phase: float = 0.0
 var _ultimate_pose_timer: float = 0.0
@@ -798,10 +807,10 @@ func _attach_weapon_to_hand(human_root: Node3D, weapon_path: String) -> void:
 	if wps != null:
 		var w := wps.instantiate() as Node3D
 		w.scale = Vector3.ONE * 1.1
-		if class_id == "assassin":
+		if get_weapon_class() == "assassin":
 			w.rotation_degrees = Vector3(0.0, 0.0, 0.0)
 			w.position = Vector3(0.0, 0.05, 0.15)
-		elif class_id == "hunter":
+		elif get_weapon_class() == "hunter":
 			w.rotation_degrees = Vector3(0.0, 180.0, 0.0)
 		ba.add_child(w)
 
@@ -978,13 +987,13 @@ func _apply_class_stats() -> void:
 
 
 func get_headshot_mult() -> float:
-	return minf(HEADSHOT_MULT_CAP, (1.50 if class_id == "assassin" else 1.35) + GameConfig.get_realm_modifier_float("headshot_mult_bonus", 0.0))
+	return minf(HEADSHOT_MULT_CAP, (1.50 if get_weapon_class() == "assassin" else 1.35) + GameConfig.get_realm_modifier_float("headshot_mult_bonus", 0.0))
 
 
 func get_base_fire_cooldown() -> float:
-	if class_id == "hunter":
+	if get_weapon_class() == "hunter":
 		return HUNTER_BASE_FIRE_COOLDOWN
-	return float(get_class_def()["fire_cooldown"])
+	return float(get_weapon_def()["fire_cooldown"])
 
 
 func get_class_mastery_bonus_desc() -> String:
@@ -1375,6 +1384,23 @@ func _compute_sill_safe_muzzle_origin(aim_dir: Vector3, forward_step: float = 0.
 
 func get_class_def() -> Dictionary:
 	return GameConfig.CLASSES.get(class_id, GameConfig.CLASSES["warrior"])
+
+
+func get_weapon_class() -> String:
+	return weapon_class if GameConfig.CLASSES.has(weapon_class) else class_id
+
+
+func get_weapon_def() -> Dictionary:
+	return GameConfig.CLASSES.get(get_weapon_class(), GameConfig.CLASSES["warrior"])
+
+
+## Swaps the held weapon type (authority + clients via inventory sync) and refits the hand model.
+func set_weapon_class(new_wc: String) -> void:
+	var clean := "" if new_wc == class_id else new_wc
+	if clean == weapon_class:
+		return
+	weapon_class = clean
+	_refit_weapon_model()
 
 
 func get_move_speed() -> float:
@@ -2979,7 +3005,9 @@ func _refresh_champion_streak_aura() -> void:
 	if should_show and (_streak_aura_node == null or not is_instance_valid(_streak_aura_node)):
 		var aura_root := Node3D.new()
 		aura_root.name = "ChampionStreakAura"
-		aura_root.position = Vector3(0.0, 1.88, 0.0)
+		# small halo floating ABOVE the head: the old 1.4 m ring at head height sat right in the
+		# third-person camera's line of sight for the champion's own view
+		aura_root.position = Vector3(0.0, 2.02, 0.0)
 		add_child(aura_root)
 
 		var ring_mat := StandardMaterial3D.new()
@@ -2991,8 +3019,8 @@ func _refresh_champion_streak_aura() -> void:
 		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 
 		var ring_m := TorusMesh.new()
-		ring_m.inner_radius = 0.62
-		ring_m.outer_radius = 0.72
+		ring_m.inner_radius = 0.25
+		ring_m.outer_radius = 0.31
 		ring_m.rings = 24
 		ring_m.ring_segments = 10
 		ring_m.material = ring_mat
@@ -3014,8 +3042,8 @@ func _refresh_champion_streak_aura() -> void:
 		for pi in range(4):
 			var pang: float = float(pi) * (PI * 0.5)
 			var p_m := SphereMesh.new()
-			p_m.radius = 0.085
-			p_m.height = 0.17
+			p_m.radius = 0.055
+			p_m.height = 0.11
 			p_m.radial_segments = 8
 			p_m.rings = 5
 			p_m.material = petal_mat
@@ -3023,7 +3051,7 @@ func _refresh_champion_streak_aura() -> void:
 			p_mi.name = "ChampionSakuraOrb_%d" % pi
 			p_mi.mesh = p_m
 			p_mi.material_override = petal_mat
-			p_mi.position = Vector3(cos(pang) * 0.67, 0.04, sin(pang) * 0.67)
+			p_mi.position = Vector3(cos(pang) * 0.28, 0.03, sin(pang) * 0.28)
 			p_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			aura_root.add_child(p_mi)
 
@@ -4079,7 +4107,7 @@ func _play_human_clip(candidates: Array, blend: float = 0.12) -> void:
 
 
 func _get_weapon_anim_suffix() -> String:
-	match class_id:
+	match get_weapon_class():
 		"mage":
 			return "Staff"
 		"assassin":
@@ -4104,7 +4132,7 @@ func _update_procedural_weapon_pose() -> void:
 		var base_r: Vector3 = wa.get_meta("w_rot")
 		if _weapon_recoil > 0.005:
 			var r := _weapon_recoil
-			match class_id:
+			match get_weapon_class():
 				"assassin":
 					w_nd.position = base_p + Vector3(0.0, 0.014 * r, -0.065 * r)
 					w_nd.rotation_degrees = base_r + Vector3(-6.5 * r, 0.0, 0.0)
@@ -4122,7 +4150,7 @@ func _update_procedural_weapon_pose() -> void:
 		else:
 			w_nd.position = base_p
 			w_nd.rotation_degrees = base_r
-	if class_id == "hunter":
+	if get_weapon_class() == "hunter":
 		SkinApplier.set_bow_arrow_visible(_human_node, _attack_anim_timer > 0.08 or is_ads)
 
 
@@ -4178,9 +4206,34 @@ func _apply_bone_overlay_safe(bidx: int, overlay_euler: Vector3, weight: float) 
 		_bone_pose_after_overlay[bidx] = final_q
 
 
+func is_swim_visual() -> bool:
+	return life_state == LifeState.HUMAN and not is_gliding and not is_ziplining and (GameConfig.WATER_LEVEL - global_position.y) >= 0.40
+
+
+func _update_swim_body(delta: float) -> void:
+	var swim_on := is_swim_visual() and _ultimate_pose_timer <= 0.0
+	_swim_w = move_toward(_swim_w, 1.0 if swim_on else 0.0, delta * 4.0)
+	var moving := Vector2(velocity.x, velocity.z).length() > 0.8
+	_swim_move_w = move_toward(_swim_move_w, 1.0 if moving else 0.0, delta * 3.0)
+	if _swim_w <= 0.0:
+		if _human_node != null and is_instance_valid(_human_node) and absf(_human_node.rotation.x) > 0.0001:
+			_human_node.rotation.x = 0.0
+			_human_node.position.z = 0.0
+		return
+	_swim_phase = fmod(_swim_phase + delta * lerpf(TAU * 0.55, TAU * 0.85, _swim_move_w), TAU * 64.0)
+	if _human_node != null and is_instance_valid(_human_node) and life_state == LifeState.HUMAN:
+		var mw := _swim_move_w * _swim_w
+		_human_node.rotation.x = SWIM_BODY_PITCH * mw
+		# lift + pull back so the tipped body floats at the surface instead of diving head-first
+		# treading: sink to shoulder depth; crawling: lift + pull back so the flat body lies at the surface
+		_human_node.position.y = (lerpf(-0.68, 0.20, _swim_move_w) + 0.05 * sin(_swim_phase * 2.0) * (1.0 - _swim_move_w)) * _swim_w
+		_human_node.position.z = -0.85 * mw
+
+
 func _apply_upper_body_procedural_pose(delta: float) -> void:
 	if _human_skeleton == null or not is_instance_valid(_human_skeleton):
 		return
+	_update_swim_body(delta)
 	var want_ult := (life_state == LifeState.HUMAN and _ultimate_pose_timer > 0.0)
 	var want_blend := (life_state == LifeState.HUMAN and (_is_upper_body_blending or is_ads or want_ult))
 	var target_w := 1.0 if want_blend else 0.0
@@ -4243,9 +4296,26 @@ func _apply_upper_body_procedural_pose(delta: float) -> void:
 				ual_e = Vector3(-0.44 * u_env, -flurry * 0.65, 0.52 * u_env)
 				lal_e = Vector3(-0.45 * u_env, 0.0, 0.0)
 	else:
-		if life_state == LifeState.HUMAN and _human_node != null and is_instance_valid(_human_node) and absf(_human_node.position.y) > 0.001:
+		if _swim_w <= 0.0 and life_state == LifeState.HUMAN and _human_node != null and is_instance_valid(_human_node) and absf(_human_node.position.y) > 0.001:
 			_human_node.position.y = lerpf(_human_node.position.y, 0.0, clampf(delta * 12.0, 0.0, 1.0))
-		if life_state == LifeState.HUMAN and is_gliding and _glider_unfurl_t > 0.05:
+		if _swim_w > 0.01:
+			var ph := _swim_phase
+			var mv := _swim_move_w
+			# front crawl: each arm reaches overhead, pulls under the chest to the hip, recovers out to the side
+			var cr := Vector3(-1.3 - 1.5 * cos(ph), 0.0, -0.55 * maxf(0.0, sin(ph)))
+			var cl := Vector3(-1.3 - 1.5 * cos(ph + PI), 0.0, 0.55 * maxf(0.0, sin(ph + PI)))
+			# treading water: arms out to the sides, sculling back and forth
+			var tr := Vector3(-0.55, 0.25 * sin(ph * 2.0), -0.75)
+			var tl := Vector3(-0.55, -0.25 * sin(ph * 2.0), 0.75)
+			uar_e = tr.lerp(cr, mv)
+			ual_e = tl.lerp(cl, mv)
+			lar_e = Vector3(-0.55, 0.0, 0.0).lerp(Vector3(-0.85 * maxf(0.0, sin(ph)), 0.0, 0.0), mv)
+			lal_e = Vector3(-0.55, 0.0, 0.0).lerp(Vector3(-0.85 * maxf(0.0, sin(ph + PI)), 0.0, 0.0), mv)
+			sp2_e = Vector3(0.0, 0.22 * sin(ph) * mv, 0.0)
+			sp3_e = Vector3(0.0, 0.28 * sin(ph) * mv, 0.0)
+			# swimmer keeps the face forward/up out of the water; breathing turn every stroke
+			head_e = Vector3(-0.55 * mv - 0.12 * (1.0 - mv), 0.30 * sin(ph) * mv, 0.0)
+		elif life_state == LifeState.HUMAN and is_gliding and _glider_unfurl_t > 0.05:
 			var gf := clampf(_glider_unfurl_t, 0.0, 1.0)
 			if _uses_cosmetic_wing_glider():
 				sp2_e = Vector3(0.18 * gf, 0.0, _glider_bank_roll * 0.25)
@@ -4270,7 +4340,7 @@ func _apply_upper_body_procedural_pose(delta: float) -> void:
 			sp2_e = Vector3(-aim_p * 0.24, aim_twist * 0.42, 0.0)
 			sp3_e = Vector3(-aim_p * 0.36 - kick * 0.12, aim_twist * 0.58, 0.0)
 			head_e = Vector3(-aim_p * 0.26, aim_twist * 0.22, 0.0)
-			match class_id:
+			match get_weapon_class():
 				"warrior":
 					sp3_e.y += 0.38 * swing
 					uar_e = Vector3(-0.78 * swing - 0.18 * kick, 0.46 * swing, -0.34 * swing)
@@ -4290,7 +4360,7 @@ func _apply_upper_body_procedural_pose(delta: float) -> void:
 					uar_e = Vector3(-0.44 * swing - 0.20 * kick, 0.14 * swing, 0.10 * kick)
 					lar_e = Vector3(-0.32 * swing, 0.0, 0.0)
 
-	var eff_w := 1.0 if want_ult else (clampf(_glider_unfurl_t, 0.0, 1.0) if (life_state == LifeState.HUMAN and is_gliding and _glider_unfurl_t > 0.05) else _upper_body_blend_weight)
+	var eff_w := 1.0 if want_ult else _swim_w if _swim_w > 0.01 else (clampf(_glider_unfurl_t, 0.0, 1.0) if (life_state == LifeState.HUMAN and is_gliding and _glider_unfurl_t > 0.05) else _upper_body_blend_weight)
 	_apply_bone_overlay_safe(_b_spine2, sp2_e, eff_w)
 	_apply_bone_overlay_safe(_b_spine3, sp3_e, eff_w)
 	_apply_bone_overlay_safe(_b_uarm_r, uar_e, eff_w)
@@ -4378,7 +4448,10 @@ func _update_animations(is_moving: bool, is_air: bool, horiz_speed: float = 0.0,
 			_is_upper_body_blending = false
 			if _attack_anim_timer > 0.0:
 				return
-			if is_air:
+			if is_swim_visual():
+				# legs: run clip reads as a flutter kick once the body is tipped horizontal
+				_play_human_clip(["Running_A", "Run_" + w_suf, "HumanArmature|Run"] if is_moving else ["Idle", "Idle_" + w_suf, "HumanArmature|Idle"], 0.18)
+			elif is_air:
 				_play_human_clip(["Jump_Idle", "HumanArmature|Jump"], 0.12)
 			elif is_moving:
 				_play_human_clip(["Run_" + w_suf, "Running_A", "HumanArmature|Run"], 0.10)
@@ -4522,7 +4595,7 @@ func _trigger_local_camera_recoil(scale_mult: float = 1.0) -> void:
 	var ads_scale := 0.72 if is_ads else 1.0
 	var p_deg := 1.2
 	var y_deg := 0.0
-	match class_id:
+	match get_weapon_class():
 		"assassin":
 			p_deg = 2.65
 			y_deg = randf_range(-0.55, 0.55)
@@ -4762,7 +4835,7 @@ func _execute_melee_cleave_authority(origin: Vector3, fwd_dir: Vector3, cleave_d
 		clear_empowered_strike()
 	var eff_cleave_dmg: float = cleave_dmg * emp_mult
 	var first_hit_pos: Vector3 = origin
-	var cdef_mc := get_class_def()
+	var cdef_mc := get_weapon_def()
 	var base_w_mc: float = float(cdef_mc["damage"])
 	_pending_damage_source = String(cdef_mc.get("mythic_weapon_name", cdef_mc["weapon_name"])) if weapon_rarity >= 3 else String(cdef_mc["weapon_name"])
 	var cleave_hit_victims: Array[Combatant] = []
@@ -4859,7 +4932,7 @@ func try_primary_fire(aim_target: Vector3) -> void:
 	if life_state == LifeState.MOUNTED:
 		try_toggle_mount(false)
 
-	var cdef := get_class_def()
+	var cdef := get_weapon_def()
 	var raw_base_cd: float = get_base_fire_cooldown()
 	var base_cd: float = raw_base_cd
 	if starforged_weapon:
@@ -4924,7 +4997,7 @@ func try_primary_fire(aim_target: Vector3) -> void:
 	var origin := global_position + Vector3(0.0, 1.42, 0.0)
 	var to_target := (aim_target - origin)
 	# Round 36 Hunter Longshot Precision: +12% Elven Longbow bonus on shots aimed >= 22m away!
-	if class_id == "hunter" and to_target.length() >= 22.0:
+	if get_weapon_class() == "hunter" and to_target.length() >= 22.0:
 		dmg *= 1.12
 		if is_local_player:
 			AudioManager.play_sfx_3d("hunter_longshot_twang", origin, -4.5)
@@ -4937,7 +5010,7 @@ func try_primary_fire(aim_target: Vector3) -> void:
 	var w_suf := _get_weapon_anim_suffix()
 
 	# Wave 2 Warrior True Melee Cleave (<= 4.2m frontal cone): instant wide golden arc slash with 1.15x DMG!
-	if class_id == "warrior":
+	if get_weapon_class() == "warrior":
 		var fwd_flat := Vector3(dir.x, 0.0, dir.z)
 		if fwd_flat.length_squared() < 0.0001:
 			fwd_flat = Vector3(sin(_visual_yaw), 0.0, cos(_visual_yaw))
@@ -4988,7 +5061,7 @@ func try_primary_fire(aim_target: Vector3) -> void:
 		world_ref.call("spawn_cast_flash", flash_pos, Color(1.0, 0.90, 0.42) if is_power_shot else cdef["color"])
 		if world_ref.has_method("spawn_class_ability_vfx_all"):
 			var p_kind := "primary_mythic" if weapon_rarity >= 3 else "primary"
-			world_ref.call("spawn_class_ability_vfx_all", class_id, p_kind, flash_pos, spread_dir)
+			world_ref.call("spawn_class_ability_vfx_all", get_weapon_class(), p_kind, flash_pos, spread_dir)
 		if is_power_shot and world_ref.has_method("spawn_vfx_burst_all"):
 			world_ref.call("spawn_vfx_burst_all", flash_pos, Color(1.0, 0.88, 0.34), 1.45)
 
@@ -6176,7 +6249,7 @@ func try_inspect_weapon() -> bool:
 	_inspect_cd = 2.2
 	_play_attack_anim(["Attack", "Idle", "HumanArmature|Idle"])
 	AudioManager.play_sfx_3d("weapon_inspect_flourish" if weapon_rarity >= 3 else "weapon_inspect", global_position + Vector3(0.0, 1.3, 0.0), -2.5)
-	var cdef := get_class_def()
+	var cdef := get_weapon_def()
 	var ridx := clampi(weapon_rarity, 0, GameConfig.RARITY_TIERS.size() - 1)
 	var rtier: Dictionary = GameConfig.RARITY_TIERS[ridx]
 	var rcol: Color = rtier["color"]
@@ -7005,7 +7078,7 @@ func _complete_potion_channel_authority(is_hp: bool) -> void:
 		if is_local_player:
 			AudioManager.play_sfx_3d("arcane_flow_stack", global_position, -4.5)
 	if NetworkManager.is_networked:
-		_rpc_sync_inventory.rpc(weapon_rarity, ability_rarity, shards, hp_potions, armor_potions, hp, armor, kills, damage_dealt, rune_id, vault_keys, power_charge, assists, rune_cd)
+		_rpc_sync_inventory.rpc(weapon_rarity, ability_rarity, shards, hp_potions, armor_potions, hp, armor, kills, damage_dealt, rune_id, vault_keys, power_charge, assists, rune_cd, get_weapon_class())
 	AudioManager.play_sfx_3d("potion_drink", global_position)
 	AudioManager.play_sfx_3d("elixir_flask_clink", global_position, -5.0)
 	if world_ref != null:
@@ -7521,7 +7594,7 @@ func apply_damage_authority(amount: float, attacker_id: int, hit_pos: Vector3, k
 							if amount >= 25.0 and atk_c.team_id != team_id and world_ref != null and ("weapon_mastery_service" in world_ref) and world_ref.weapon_mastery_service != null:
 								var wm_dist: float = atk_c.global_position.distance_to(global_position)
 								var wm_mythic: bool = (atk_c.weapon_rarity >= 3 or atk_c.starforged_weapon)
-								var wm_res: Dictionary = world_ref.weapon_mastery_service.record_weapon_hit(atk_c.entity_id, atk_c.class_id, Time.get_ticks_msec() * 0.001, wm_mythic, wm_dist, is_crit or eff_headshot_hit)
+								var wm_res: Dictionary = world_ref.weapon_mastery_service.record_weapon_hit(atk_c.entity_id, atk_c.get_weapon_class(), Time.get_ticks_msec() * 0.001, wm_mythic, wm_dist, is_crit or eff_headshot_hit)
 								if bool(wm_res.get("triggered", false)):
 									world_ref.weapon_mastery_service.apply_weapon_flow(atk_c, wm_res, GameConfig.ui_language == "en", world_ref.hud, world_ref.match_timeline, world_ref._match_elapsed)
 						if atk_c.has_perk("vampiric_edge") and atk_c.life_state != LifeState.ELIMINATED:
@@ -8223,13 +8296,61 @@ func _refresh_weapon_glow() -> void:
 		_last_glow_rarity = weapon_rarity
 		if is_instance_valid(_human_node):
 			SkinApplier._retain_node_materials(_human_node.find_child("WeaponAttachment", true, false))
-		var swapped := SkinApplier.swap_weapon_model_tier(_human_node, class_id, weapon_rarity)
+		var swapped := SkinApplier.swap_weapon_model_tier(_human_node, get_weapon_class(), weapon_rarity)
 		SkinApplier.apply_weapon_rarity_glow(_human_node, weapon_rarity)
 		if swapped and weapon_rarity >= 3 and prev_r >= 0 and is_local_player:
 			AudioManager.play_sfx("mythic_upgrade", -2.5)
 			if world_ref != null and ("weapon_mastery_service" in world_ref) and world_ref.weapon_mastery_service != null:
 				if world_ref.weapon_mastery_service.should_play_mythic_unsheathe(entity_id, Time.get_ticks_msec() * 0.001):
 					AudioManager.play_sfx("mythic_weapon_unsheathe_ring", -2.0)
+	_refresh_starforged_weapon_aura()
+
+
+func _refit_weapon_model() -> void:
+	if _human_node != null and is_instance_valid(_human_node):
+		var wa := _human_node.find_child("WeaponAttachment", true, false) as BoneAttachment3D
+		if wa != null:
+			if _human_skeleton != null and is_instance_valid(_human_skeleton):
+				var candidates := ["WeaponHold.L", "hand_l", "MiddleHand.L", "Hand.L", "handslot.l"] if get_weapon_class() == "hunter" else ["WeaponHold.R", "hand_r", "MiddleHand.R", "Hand.R", "handslot.r"]
+				for cand in candidates:
+					if _human_skeleton.find_bone(cand) >= 0:
+						wa.bone_name = cand
+						break
+			SkinApplier._retain_node_materials(wa)
+			SkinApplier.swap_weapon_model_tier(_human_node, get_weapon_class(), weapon_rarity)
+			if bool(_human_node.get_meta("is_chibi_rig", false)) and (wa.bone_name in ["WeaponHold.R", "WeaponHold.L", "hand_r", "hand_l"]):
+				var grip_pos := Vector3(0.0, -0.17, 0.0)
+				var grip_sc: float = 0.66
+				var muzzle_tip := Vector3(0.0, 0.80, 0.0)
+				match get_weapon_class():
+					"assassin":
+						grip_pos = Vector3(0.0, 0.048, -0.015)
+						grip_sc = 0.76
+						muzzle_tip = Vector3(0.0, 0.062, 0.98)
+					"hunter":
+						grip_pos = Vector3.ZERO
+						grip_sc = 0.78
+						muzzle_tip = Vector3(0.026, 0.015, 0.48)
+					"mage":
+						grip_pos = Vector3(0.0, -0.06, 0.0)
+						grip_sc = 0.78
+						muzzle_tip = Vector3(0.0, 1.24, 0.0)
+				for ch in wa.get_children():
+					if ch is Node3D and not (ch.name in ["RarityAuraOrb", "RarityAuraLight", "MuzzlePoint", "StarforgedWeaponShimmer"]):
+						var w_nd := ch as Node3D
+						w_nd.position = grip_pos
+						w_nd.rotation_degrees = Vector3.ZERO
+						w_nd.scale = Vector3.ONE * grip_sc
+						break
+				wa.set_meta("w_pos", grip_pos)
+				wa.set_meta("w_rot", Vector3.ZERO)
+				var muzzle_nd := wa.get_node_or_null("MuzzlePoint") as Node3D
+				if muzzle_nd != null:
+					muzzle_nd.position = grip_pos + muzzle_tip * grip_sc
+			SkinApplier.apply_weapon_rarity_glow(_human_node, weapon_rarity)
+			SkinApplier.set_bow_arrow_visible(_human_node, get_weapon_class() != "hunter")
+	_last_glow_rarity = weapon_rarity
+	_refresh_ascended_synergy()
 	_refresh_starforged_weapon_aura()
 
 
@@ -8267,45 +8388,7 @@ func switch_class_live(new_class_id: String) -> bool:
 	tactical_f_cd = 0.0
 	rune_cd = 0.0
 
-	if _human_node != null and is_instance_valid(_human_node):
-		var wa := _human_node.find_child("WeaponAttachment", true, false) as BoneAttachment3D
-		if wa != null:
-			if _human_skeleton != null and is_instance_valid(_human_skeleton):
-				var candidates := ["WeaponHold.L", "hand_l", "MiddleHand.L", "Hand.L", "handslot.l"] if class_id == "hunter" else ["WeaponHold.R", "hand_r", "MiddleHand.R", "Hand.R", "handslot.r"]
-				for cand in candidates:
-					if _human_skeleton.find_bone(cand) >= 0:
-						wa.bone_name = cand
-						break
-			SkinApplier._retain_node_materials(wa)
-			SkinApplier.swap_weapon_model_tier(_human_node, class_id, weapon_rarity)
-			if bool(_human_node.get_meta("is_chibi_rig", false)) and (wa.bone_name in ["WeaponHold.R", "WeaponHold.L", "hand_r", "hand_l"]):
-				var grip_pos := Vector3(0.0, -0.17, 0.0)
-				var grip_sc: float = 0.66
-				var muzzle_tip := Vector3(0.0, 0.80, 0.0)
-				match class_id:
-					"assassin":
-						grip_pos = Vector3(0.0, 0.048, -0.015)
-						grip_sc = 0.76
-						muzzle_tip = Vector3(0.0, 0.062, 0.98)
-					"hunter":
-						grip_pos = Vector3.ZERO
-						grip_sc = 0.78
-						muzzle_tip = Vector3(0.026, 0.015, 0.48)
-					"mage":
-						grip_pos = Vector3(0.0, -0.06, 0.0)
-						grip_sc = 0.78
-						muzzle_tip = Vector3(0.0, 1.24, 0.0)
-				for ch in wa.get_children():
-					if ch is Node3D and not (ch.name in ["RarityAuraOrb", "RarityAuraLight", "MuzzlePoint", "StarforgedWeaponShimmer"]):
-						var w_nd := ch as Node3D
-						w_nd.position = grip_pos
-						w_nd.rotation_degrees = Vector3.ZERO
-						w_nd.scale = Vector3.ONE * grip_sc
-						break
-				var muzzle_nd := wa.get_node_or_null("MuzzlePoint") as Node3D
-				if muzzle_nd != null:
-					muzzle_nd.position = grip_pos + muzzle_tip * grip_sc
-			SkinApplier.apply_weapon_rarity_glow(_human_node, weapon_rarity)
+	_refit_weapon_model()
 	_last_glow_rarity = weapon_rarity
 	_refresh_ascended_synergy()
 	_refresh_starforged_weapon_aura()
@@ -8467,7 +8550,7 @@ func sync_meta_state_to_clients() -> void:
 func sync_inventory_now() -> void:
 	_refresh_weapon_glow()
 	if NetworkManager.is_networked and multiplayer.is_server():
-		_rpc_sync_inventory.rpc(weapon_rarity, ability_rarity, shards, hp_potions, armor_potions, hp, armor, kills, damage_dealt, rune_id, vault_keys, power_charge, assists, rune_cd)
+		_rpc_sync_inventory.rpc(weapon_rarity, ability_rarity, shards, hp_potions, armor_potions, hp, armor, kills, damage_dealt, rune_id, vault_keys, power_charge, assists, rune_cd, get_weapon_class())
 		sync_meta_state_to_clients()
 	emit_signal("stats_changed", self)
 
@@ -8506,7 +8589,7 @@ func _is_valid_rpc_sender() -> bool:
 
 
 func compute_server_clamped_attack_damage(requested_dmg: float, ptype: String, is_power: bool = false) -> float:
-	var cdef: Dictionary = get_class_def()
+	var cdef: Dictionary = get_weapon_def()
 	var base_w: float = float(cdef.get("damage", 240.0))
 	var max_legit: float = base_w * _get_rarity_mult(weapon_rarity) * OUTGOING_MULT_CAP_PRE_HS
 	if ptype in ["fireball", "blast_arrow", "concussion"]:
@@ -8799,7 +8882,9 @@ func _rpc_sync_life_state(new_state: int, new_hp: float, new_armor: float, new_c
 
 
 @rpc("authority", "call_remote", "reliable")
-func _rpc_sync_inventory(w_rar: int, ab_rar: int, sh: int, h_pot: int, a_pot: int, cur_hp: float, cur_arm: float, cur_kills: int, cur_dmg: float, cur_rune: String = "", cur_vault_keys: int = -1, cur_pwr: int = -1, cur_assists: int = -1, cur_rune_cd: float = -1.0) -> void:
+func _rpc_sync_inventory(w_rar: int, ab_rar: int, sh: int, h_pot: int, a_pot: int, cur_hp: float, cur_arm: float, cur_kills: int, cur_dmg: float, cur_rune: String = "", cur_vault_keys: int = -1, cur_pwr: int = -1, cur_assists: int = -1, cur_rune_cd: float = -1.0, cur_wc: String = "") -> void:
+	if not cur_wc.is_empty():
+		set_weapon_class(cur_wc)
 	weapon_rarity = w_rar
 	ability_rarity = ab_rar
 	shards = sh
@@ -10068,7 +10153,7 @@ func _record_recent_damage(amount: float, attacker_id: int, atk_c: Combatant, by
 		if not atk_c._pending_damage_source.is_empty():
 			src_label = atk_c._pending_damage_source
 		else:
-			var cdef: Dictionary = atk_c.get_class_def()
+			var cdef: Dictionary = atk_c.get_weapon_def()
 			src_label = String(cdef.get("mythic_weapon_name", cdef.get("weapon_name", "Attack"))) if atk_c.weapon_rarity >= 3 else String(cdef.get("weapon_name", "Attack"))
 	else:
 		atk_name = "Enemy #%d" % attacker_id if attacker_id > 0 else "Hazard"

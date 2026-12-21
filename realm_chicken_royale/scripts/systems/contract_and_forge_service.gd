@@ -194,7 +194,16 @@ func handle_pickup_authority(actor_id: int, pid: int, disenchant: bool) -> void:
 		notify_actor_onboarding(world, actor, "loot")
 		match p.kind:
 			"weapon":
-				if p.rarity > actor.weapon_rarity:
+				if p.class_id != actor.get_weapon_class() and GameConfig.CLASSES.has(p.class_id):
+					# Weapon swap (any class, any weapon type): drop the held weapon where the new one lay.
+					var old_p: LootPickup = world._spawn_pickup_authority(p.global_position, "weapon", actor.get_weapon_class(), actor.weapon_rarity, 0)
+					if is_instance_valid(old_p):
+						old_p.set_meta("drop_owner_id", actor_id)
+						old_p.set_meta("drop_owner_grace_until_ms", Time.get_ticks_msec() + 2500)
+					actor.weapon_rarity = p.rarity
+					actor.set_weapon_class(p.class_id)
+					actor.fire_cd = maxf(actor.fire_cd, 0.25)
+				elif p.rarity > actor.weapon_rarity:
 					actor.weapon_rarity = p.rarity
 				else:
 					actor.add_shards(25)

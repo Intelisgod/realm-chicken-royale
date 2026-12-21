@@ -1100,8 +1100,8 @@ func _refresh() -> void:
 	var rec_k := get_recommended_recipe()
 	if _recipe_cards.has("weapon"):
 		var w_entry: Dictionary = _recipe_cards["weapon"]
-		(w_entry["icon_tex"] as TextureRect).texture = _load_icon("weapon_%s" % _player.class_id)
-		var cdef := _player.get_class_def()
+		(w_entry["icon_tex"] as TextureRect).texture = _load_icon("weapon_%s" % _player.get_weapon_class())
+		var cdef := _player.get_weapon_def()
 		var base_dmg := float(cdef.get("damage", 200.0))
 		var cur_dmg := int(round(base_dmg * float(GameConfig.RARITY_TIERS[wr]["mult"]) * (Combatant.STARFORGED_DMG_MULT if is_sf_w else 1.0)))
 		var leg_dmg := int(round(base_dmg * float(GameConfig.RARITY_TIERS[3]["mult"])))

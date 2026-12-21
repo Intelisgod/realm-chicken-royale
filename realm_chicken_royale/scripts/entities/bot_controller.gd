@@ -159,9 +159,9 @@ func pick_tactical_movement_ability_dir(target: Combatant, horiz_dist: float, un
 	if target.life_state == LifeState.CHICKEN and horiz_dist > 6.5:
 		return fwd
 	if diff_id != "chill":
-		if class_id in ["mage", "hunter", "assassin"] and target.class_id == "warrior" and horiz_dist <= 9.5:
+		if class_id in ["mage", "hunter", "assassin"] and target.get_weapon_class() == "warrior" and horiz_dist <= 9.5:
 			return (-fwd * 0.85 + right * _strafe_sign * 0.52).normalized()
-		if class_id == "warrior" and target.class_id != "warrior" and horiz_dist >= 11.0 and horiz_dist <= 23.0 and hp >= max_hp * 0.45:
+		if class_id == "warrior" and get_weapon_class() == "warrior" and target.get_weapon_class() != "warrior" and horiz_dist >= 11.0 and horiz_dist <= 23.0 and hp >= max_hp * 0.45:
 			return fwd
 	if hp < max_hp * 0.42 and under_fire:
 		return (right * _strafe_sign * 0.85 - fwd * 0.52).normalized()
@@ -1064,7 +1064,7 @@ func get_aim_spread_for_target(target: Combatant) -> float:
 	var dist := global_position.distance_to(target.global_position)
 	var horiz_vel := Vector3(target.velocity.x, 0.0, target.velocity.z)
 	var diff_spread := float(GameConfig.get_bot_difficulty_preset().get("spread_mult", 1.0))
-	var base_spread := 1.20 if (class_id == "assassin" or class_id == "hunter") else 1.50
+	var base_spread := 1.20 if (get_weapon_class() == "assassin" or get_weapon_class() == "hunter") else 1.50
 	var dist_spread := clampf(dist * 0.032, 0.0, 1.45)
 	var move_spread := 0.48 if horiz_vel.length() > 3.2 else 0.0
 	var spread := (base_spread + dist_spread + move_spread) * diff_spread
@@ -2314,7 +2314,7 @@ func _evaluate_combat_engagement(target: Combatant, is_exec_chicken: bool, under
 	var horiz_dist := Vector2(to_t.x, to_t.z).length()
 	var fwd := Vector3(to_t.x, 0.0, to_t.z).normalized() if horiz_dist > 0.05 else Vector3.FORWARD
 	var right := Vector3(-fwd.z, 0.0, fwd.x)
-	var pref := float(get_class_def()["range_pref"])
+	var pref := float(get_weapon_def()["range_pref"])
 
 	# Round 77: Mounted Combat — Pony Hoof-Kick in melee or Saddle-Vault engage (Normal/Veteran)!
 	if life_state == LifeState.MOUNTED:
@@ -2465,7 +2465,7 @@ func _evaluate_combat_engagement(target: Combatant, is_exec_chicken: bool, under
 		elif under_fire and _evade_react_cd >= 4.0 and _rng.randf() < 0.30 and (class_id == "hunter" or class_id == "assassin" or class_id == "mage") and leash_ok:
 			var dodge_dir := (right * _strafe_sign - fwd * 0.35).normalized()
 			try_movement_ability(atan2(-dodge_dir.x, -dodge_dir.z), 0.28 if class_id == "mage" else 0.0)
-		elif class_id == "warrior" and horiz_dist > 13.0 and horiz_dist < 25.0 and _rng.randf() < 0.22 and leash_ok:
+		elif class_id == "warrior" and get_weapon_class() == "warrior" and horiz_dist > 13.0 and horiz_dist < 25.0 and _rng.randf() < 0.22 and leash_ok:
 			try_movement_ability(atan2(-fwd.x, -fwd.z), 0.0)
 		elif (class_id == "assassin" or class_id == "hunter") and (hp < max_hp * 0.45 or horiz_dist < 8.5) and _rng.randf() < 0.25 and leash_ok:
 			var evade := (right * _strafe_sign - fwd * 0.4).normalized()
@@ -2563,7 +2563,7 @@ func compute_predictive_aim_point(target: Combatant, include_jitter: bool = true
 	if not is_instance_valid(target):
 		return global_position + Vector3.FORWARD * 8.0
 	var target_veiled := is_target_veiled_by_smoke(target)
-	var proj_speed := float(get_class_def().get("proj_speed", 80.0))
+	var proj_speed := float(get_weapon_def().get("proj_speed", 80.0))
 	var dist := global_position.distance_to(target.global_position)
 	var flight_t := clampf(dist / maxf(10.0, proj_speed), 0.05, 0.50)
 	var horiz_vel := Vector3(target.velocity.x, 0.0, target.velocity.z)
@@ -2869,7 +2869,7 @@ func find_nearby_2f_combat_perch(target: Combatant) -> Dictionary:
 	var enemy_elevated: bool = (target.global_position.y - global_position.y) > 1.65
 	var enemy_h_dist: float = Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z).length()
 	# Round 88: Melee Warriors in close-range brawl (<= 12m) on level ground keep fighting instead of hiking 24m for stairs!
-	if class_id == "warrior" and not enemy_elevated and enemy_h_dist <= 12.0:
+	if get_weapon_class() == "warrior" and not enemy_elevated and enemy_h_dist <= 12.0:
 		return empty
 	var storm_c_2f := Vector2.ZERO
 	var storm_r_2f := 650.0

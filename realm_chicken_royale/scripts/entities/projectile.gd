@@ -783,7 +783,7 @@ func _get_damage_source_label(atk_c: Combatant) -> String:
 			base_src = "Blast Arrow"
 		_:
 			if is_instance_valid(atk_c):
-				var cdef: Dictionary = atk_c.get_class_def()
+				var cdef: Dictionary = atk_c.get_weapon_def()
 				base_src = String(cdef.get("mythic_weapon_name", cdef.get("weapon_name", "Attack"))) if is_mythic else String(cdef.get("weapon_name", "Attack"))
 			else:
 				match proj_type:

@@ -105,6 +105,8 @@ var _terrain_height_grid: PackedFloat32Array = PackedFloat32Array()
 
 static var _cached_terrain_uvs: PackedVector2Array = PackedVector2Array()
 static var _cached_terrain_indices: PackedInt32Array = PackedInt32Array()
+const RoofCap := preload("res://scripts/world/roof_cap_collider.gd")
+var roof_cap_count: int = 0
 const TERRAIN_SEED_CACHE_MAX: int = 2
 
 
@@ -757,6 +759,7 @@ func build_world(seed_val: int, chest_script: Script, forge_script: Script, jump
 		_build_shrines(shrine_script)
 	_build_spatial_soundscape_emitters()
 	_apply_ma_declutter_pass()
+	roof_cap_count = RoofCap.cap_all(self)  # custom-placed buildings: stand ON the visible roof, not inside it
 	_finalize_world_culling_registries()
 	_compute_spawn_points()
 	var _t_bw8: int = Time.get_ticks_msec()
@@ -2145,6 +2148,8 @@ func _place_glb(path: String, parent: Node3D, pos: Vector3, rot_y_deg: float, un
 		sb.rotation_degrees = Vector3(0.0, rot_y_deg, 0.0)
 		sb.add_child(cs)
 		parent.add_child(sb)
+		if RoofCap.wants_cap(path, collider_box):
+			RoofCap.add_cap(inst, sb, "%s|%.3f" % [path, uniform_scale])
 
 	return inst
 
@@ -3163,6 +3168,7 @@ func _place_enterable_hero_building(kind: String, parent: Node3D, pos: Vector3, 
 			main_stair_start = sr_start
 			main_stair_end = sr_end
 	holder.add_child(sb)
+	RoofCap.add_cap(inst, sb, "%s|%.3f" % [path, uniform_scale])
 
 	# Cozy Floor 1 interior lantern glow
 	var lgt := OmniLight3D.new()
@@ -7380,6 +7386,20 @@ func _build_wooden_bridges() -> void:
 		for sx in [-1.88, 1.88]:
 			_add_box_collider(sb, Vector3(sx, 1.05, 0.0), Vector3(0.26, 1.35, span_w - 0.8))
 		holder.add_child(sb)
+		# Stone abutments under both deck ends: the real terrain mesh drops toward the river ~2 m before
+		# TerrainMath says, so the bare deck end floated ~0.9 m over the bank. The block is sunk deep into the ground.
+		var ab_mat := StandardMaterial3D.new()
+		ab_mat.albedo_color = Color(0.55, 0.51, 0.45)
+		ab_mat.roughness = 0.9
+		for e_ab in [-1.0, 1.0]:
+			var ab_mi := MeshInstance3D.new()
+			ab_mi.name = "BridgeAbutment"
+			var ab_box := BoxMesh.new()
+			ab_box.size = Vector3(4.3, 2.8, 3.6)
+			ab_mi.mesh = ab_box
+			ab_mi.material_override = ab_mat
+			ab_mi.position = Vector3(0.0, -0.08 - 1.4, e_ab * (half_span + 0.8))
+			holder.add_child(ab_mi)
 
 		var blgt := OmniLight3D.new()
 		blgt.position = Vector3(0.0, 2.8, 0.0)

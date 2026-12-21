@@ -21,6 +21,21 @@ var _dist_label: Label3D
 var _last_dist_label_text: String = ""
 var _last_dist_label_vis: bool = true
 var _label_dirty_skips: int = 0
+var _model_path: String = ""
+var _lid_pivot: Node3D
+var _open_parts: Array[Node3D] = []
+
+# Opened chests keep their lid open so players can tell at a glance which chests are already looted.
+# The chest GLBs are one mesh each, so the lid is split off at runtime (triangles above the seam height)
+# and hinged on the back edge (-z; the clasp is on +z). Split meshes are cached per model.
+const LID_SEAM_Y := {
+	"res://assets/models/props/chest.glb": 0.70,
+	"res://assets/models/props/chest_gold.glb": 0.70,
+	"res://assets/models/custom/golden_relic_chest.glb": 0.88,
+	"res://assets/models/custom/mythic_dragon_chest.glb": 0.76,
+}
+const LID_OPEN_DEG := -108.0
+static var _lid_split_cache: Dictionary = {}
 
 
 func _ready() -> void:
@@ -47,6 +62,8 @@ func _build_visual() -> void:
 		ps = _load_cached_chest_scene("res://assets/models/custom/mythic_dragon_chest.glb")
 	if ps == null:
 		ps = _load_cached_chest_scene("res://assets/models/props/chest_gold.glb" if (is_gold or is_supply_drop) else "res://assets/models/props/chest.glb")
+	if ps != null:
+		_model_path = ps.resource_path
 	if ps != null:
 		_model = ps.instantiate() as Node3D
 		_model.scale = Vector3.ONE * (1.06 if is_secret_relic else (1.18 if is_supply_drop else 0.85))
@@ -243,10 +260,161 @@ func mark_opened() -> void:
 		_dist_label.visible = false
 		_last_dist_label_vis = false
 	set_process(false)
-	if _model != null:
+	_open_lid(true)
+
+
+## Split [param mesh] into {body, lid, seam, hinge_z} by triangle centroid height (cached per model path).
+static func _split_lid_mesh(path: String, mesh: Mesh) -> Dictionary:
+	if _lid_split_cache.has(path):
+		return _lid_split_cache[path]
+	var seam: float = LID_SEAM_Y.get(path, 0.0)
+	var out := {}
+	if seam > 0.0 and mesh != null:
+		var body := ArrayMesh.new()
+		var lid := ArrayMesh.new()
+		var hinge_z := 99.0
+		for si in mesh.get_surface_count():
+			var arr := mesh.surface_get_arrays(si)
+			var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX] if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+			if idx.is_empty():
+				idx.resize(verts.size())
+				for i in verts.size():
+					idx[i] = i
+			var body_idx := PackedInt32Array()
+			var lid_idx := PackedInt32Array()
+			for t in range(0, idx.size() - 2, 3):
+				var tri := [idx[t], idx[t + 1], idx[t + 2]]
+				var ups := 0
+				for vi in tri:
+					if verts[vi].y > seam:
+						ups += 1
+				if ups == 3:
+					lid_idx.append_array(PackedInt32Array(tri))
+				elif ups == 0:
+					body_idx.append_array(PackedInt32Array(tri))
+				else:
+					_clip_triangle_at_seam(arr, tri, seam, body_idx, lid_idx)
+					verts = arr[Mesh.ARRAY_VERTEX]
+			arr[Mesh.ARRAY_INDEX] = idx
+			for part in [[body, body_idx], [lid, lid_idx]]:
+				if (part[1] as PackedInt32Array).is_empty():
+					continue
+				var a2 := arr.duplicate()
+				a2[Mesh.ARRAY_INDEX] = part[1]
+				(part[0] as ArrayMesh).add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a2)
+				(part[0] as ArrayMesh).surface_set_material((part[0] as ArrayMesh).get_surface_count() - 1, mesh.surface_get_material(si))
+			for j in lid_idx:
+				hinge_z = minf(hinge_z, verts[j].z)
+		if lid.get_surface_count() > 0 and body.get_surface_count() > 0:
+			out = {"body": body, "lid": lid, "seam": seam, "hinge_z": hinge_z}
+	_lid_split_cache[path] = out
+	return out
+
+
+## Cut one triangle at y = [param seam]; new interpolated vertices are appended to every per-vertex array of
+## [param arr]. Winding order is kept so faces stay front-facing.
+static func _clip_triangle_at_seam(arr: Array, tri: Array, seam: float, below: PackedInt32Array, above: PackedInt32Array) -> void:
+	var poly_hi: Array = []
+	var poly_lo: Array = []
+	for k in 3:
+		var i: int = tri[k]
+		var j: int = tri[(k + 1) % 3]
+		var yi: float = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)[i].y
+		var yj: float = (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array)[j].y
+		if yi > seam:
+			poly_hi.append(i)
+		else:
+			poly_lo.append(i)
+		if (yi > seam) != (yj > seam):
+			var n := _append_lerp_vertex(arr, i, j, (seam - yi) / (yj - yi))
+			poly_hi.append(n)
+			poly_lo.append(n)
+	for pair in [[poly_hi, above], [poly_lo, below]]:
+		var poly: Array = pair[0]
+		for f in range(1, poly.size() - 1):
+			(pair[1] as PackedInt32Array).append_array(PackedInt32Array([poly[0], poly[f], poly[f + 1]]))
+
+
+static func _append_lerp_vertex(arr: Array, i: int, j: int, t: float) -> int:
+	var v: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var n := v.size()
+	for slot in arr.size():
+		var a = arr[slot]
+		if a == null or slot == Mesh.ARRAY_INDEX:
+			continue
+		if a is PackedVector3Array:
+			var r: Vector3 = a[i].lerp(a[j], t)
+			a.append(r.normalized() if slot == Mesh.ARRAY_NORMAL else r)
+		elif a is PackedVector2Array:
+			a.append(a[i].lerp(a[j], t))
+		elif a is PackedColorArray:
+			a.append(a[i].lerp(a[j], t))
+		elif a is PackedFloat32Array:
+			var stride: int = a.size() / n
+			for c in stride:
+				a.append(lerpf(a[i * stride + c], a[j * stride + c], t))
+		elif a is PackedInt32Array or a is PackedByteArray:
+			var stride2: int = a.size() / n
+			for c in stride2:
+				a.append(a[i * stride2 + c])
+		arr[slot] = a
+	return n
+
+
+## Show the chest with its lid hinged open ([param animate] swings it) or restore the closed model.
+func _open_lid(animate: bool) -> void:
+	if _model == null:
+		return
+	var src: MeshInstance3D = null
+	for c in _model.get_children():
+		if c is MeshInstance3D:
+			src = c
+			break
+	var split := _split_lid_mesh(_model_path, src.mesh if src != null else null)
+	if split.is_empty():
+		var tw0 := create_tween()  # unknown model: old squash fallback
+		tw0.tween_property(_model, "scale", _model.scale * Vector3(1.0, 0.65, 1.0), 0.16)
+		return
+	if _lid_pivot == null:
+		var body := MeshInstance3D.new()
+		body.name = "OpenedBody"
+		body.mesh = split["body"]
+		body.transform = src.transform
+		_lid_pivot = Node3D.new()
+		_lid_pivot.name = "LidHinge"
+		_lid_pivot.position = src.transform * Vector3(0.0, split["seam"], split["hinge_z"])
+		var lid := MeshInstance3D.new()
+		lid.name = "OpenedLid"
+		lid.mesh = split["lid"]
+		lid.transform = Transform3D(src.transform.basis, src.transform.origin - _lid_pivot.position)
+		for mi in [body, lid]:
+			mi.visibility_range_end = src.visibility_range_end
+			mi.visibility_range_end_margin = src.visibility_range_end_margin
+			mi.cast_shadow = src.cast_shadow
+		_lid_pivot.add_child(lid)
+		_model.add_child(body)
+		_model.add_child(_lid_pivot)
+		_open_parts = [body, _lid_pivot]
+	src.visible = false
+	for n in _open_parts:
+		n.visible = true
+	if animate:
+		_lid_pivot.rotation_degrees.x = 0.0
 		var tw := create_tween()
-		tw.tween_property(_model, "scale", Vector3(1.05, 0.65, 1.05), 0.16).set_trans(Tween.TRANS_BACK)
-		tw.tween_property(_model, "scale", Vector3(0.85, 0.55, 0.85), 0.14)
+		tw.tween_property(_lid_pivot, "rotation_degrees:x", LID_OPEN_DEG, 0.45).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	else:
+		_lid_pivot.rotation_degrees.x = LID_OPEN_DEG
+
+
+func _close_lid() -> void:
+	for n in _open_parts:
+		if is_instance_valid(n):
+			n.visible = false
+	if _model != null:
+		for c in _model.get_children():
+			if c is MeshInstance3D and not _open_parts.has(c):
+				c.visible = true
 
 
 func reset_chest() -> void:
@@ -266,6 +434,7 @@ func reset_chest() -> void:
 		_dist_label.visible = true
 		_last_dist_label_vis = true
 		_last_dist_label_text = ""
+	_close_lid()
 	if is_instance_valid(_model):
 		_model.scale = Vector3.ONE * (1.06 if is_secret_relic else (1.18 if is_supply_drop else 0.85))
 

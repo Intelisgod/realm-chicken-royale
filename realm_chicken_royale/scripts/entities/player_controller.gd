@@ -703,7 +703,7 @@ func _update_dynamic_fov(delta: float) -> void:
 	var asn_ads_f: float = maxf(34.0, base_f - 26.0)
 	var target_fov: float = base_f
 	if _is_ads:
-		target_fov = asn_ads_f if class_id == "assassin" else std_ads_f
+		target_fov = asn_ads_f if get_weapon_class() == "assassin" else std_ads_f
 	else:
 		target_fov = lerpf(base_f, fast_max_f, get_speed_intensity())
 		var aero_b: Dictionary = get_aerodynamic_fov_bonuses()

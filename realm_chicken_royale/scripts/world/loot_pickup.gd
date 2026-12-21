@@ -258,8 +258,10 @@ func get_disenchant_value() -> int:
 	return int(GameConfig.RARITY_TIERS[clampi(rarity, 0, 3)]["shards"])
 
 
-func get_prompt_text() -> String:
+func get_prompt_text(viewer: Node = null) -> String:
 	var dis := get_disenchant_value()
+	if kind == "weapon" and viewer != null and viewer.has_method("get_weapon_class") and String(viewer.call("get_weapon_class")) != class_id:
+		return GameConfig.tr_keyed("[{interact}] Swap to %s   |   [{disenchant}] Disenchant +%d Shards", "[{interact}] สลับเป็น %s   |   [{disenchant}] ย่อยเป็น +%d Shards") % [get_display_name(), dis]
 	if dis > 0:
 		return GameConfig.tr_keyed("[{interact}] Pick up %s   |   [{disenchant}] Disenchant +%d Shards", "[{interact}] เก็บ %s   |   [{disenchant}] ย่อยเป็น +%d Shards") % [get_display_name(), dis]
 	return GameConfig.tr_keyed("[{interact}] Pick up %s", "[{interact}] เก็บ %s") % get_display_name()

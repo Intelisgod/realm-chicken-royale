@@ -7862,7 +7862,7 @@ func _draw_crosshair() -> void:
 		return
 	var ctr := sz * 0.5
 	var is_ads: bool = is_instance_valid(_player) and _player._is_ads
-	var cls_id: String = _player.class_id if is_instance_valid(_player) else "warrior"
+	var cls_id: String = _player.get_weapon_class() if is_instance_valid(_player) else "warrior"
 	var bloom_px: float = _crosshair_bloom * (4.5 if is_ads else 9.0)
 	var outline := Color(0.106, 0.137, 0.122, 0.88)
 	var xcfg: Dictionary = get_active_crosshair_config()
@@ -9521,7 +9521,7 @@ func refresh_player_stats(_c: Combatant) -> void:
 		_class_crest.accent_color = c_col
 		_class_crest.queue_redraw()
 	if _weapon_icon != null:
-		_weapon_icon.texture = _get_ui_tex("weapon_%s" % _player.class_id)
+		_weapon_icon.texture = _get_ui_tex("weapon_%s" % _player.get_weapon_class())
 	var is_starforged: bool = bool(_player.get("starforged_weapon")) if ("starforged_weapon" in _player) else false
 	if _weapon_card_bg != null and _weapon_card_bg.material is ShaderMaterial:
 		var wmat := _weapon_card_bg.material as ShaderMaterial
@@ -9534,7 +9534,8 @@ func refresh_player_stats(_c: Combatant) -> void:
 		_weapon_stars_lbl.text = "★ STAR ★" if is_starforged else "★".repeat(r_idx + 1)
 		_weapon_stars_lbl.add_theme_color_override("font_color", Color(1.0, 0.96, 0.52) if is_starforged else rar_col.lightened(0.22))
 
-	var w_title := String(cdef.get("mythic_weapon_name", cdef["weapon_name"])) if r_idx >= 3 else String(cdef["weapon_name"])
+	var wdef: Dictionary = _player.get_weapon_def()
+	var w_title := String(wdef.get("mythic_weapon_name", wdef["weapon_name"])) if r_idx >= 3 else String(wdef["weapon_name"])
 	_weapon_lbl.text = w_title
 	_weapon_lbl.add_theme_color_override("font_color", Color(1.0, 0.95, 0.58) if is_starforged else rar_col.lightened(0.18))
 	if _rarity_lbl != null and _rarity_pill_style != null:
@@ -9660,7 +9661,7 @@ func refresh_player_stats(_c: Combatant) -> void:
 			_campfire_lbl.text = "35 | ⚒️85💎"
 			_campfire_pill.modulate.a = 1.0 if _player.shards >= 35 else 0.48
 		_campfire_pill.tooltip_text = ("[%s] Tap = Campfire (Free x1 or 35💎) • Hold 0.4s = Portable Field Anvil (85💎)" % k_cf_p) if GameConfig.ui_language == "en" else ("[%s] แตะ = กองไฟฟื้นพลัง (ฟรี x1 หรือ 35💎) • กดค้าง 0.4 วิ = กางทั่งหลอมพกพา Field Anvil (85💎)" % k_cf_p)
-	var w_dmg := int(round(float(cdef["damage"]) * float(rar["mult"]) * (Combatant.STARFORGED_DMG_MULT if is_starforged else 1.0)))
+	var w_dmg := int(round(float(wdef["damage"]) * float(rar["mult"]) * (Combatant.STARFORGED_DMG_MULT if is_starforged else 1.0)))
 	_weapon_lbl.tooltip_text = I18nWorldStrings.weapon_tooltip(w_title, String(rar["name"]), r_idx + 1, w_dmg, is_starforged, GameConfig.ui_language == "en")
 	_update_vault_key_badge()
 	_update_form_action_banner()

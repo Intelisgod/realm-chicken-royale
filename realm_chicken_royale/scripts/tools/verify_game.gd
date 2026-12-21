@@ -18574,6 +18574,7 @@ func _run_tests() -> void:
 	await _run_r137_tests(tree, gw_cozy)
 	await _run_r138_tests(tree, gw_cozy)
 	await _run_r139_tests(tree, gw_cozy)
+	await _run_r144_tests(tree, gw_cozy)
 
 	# R69-2, R69-3 (Live TOD) & R69-5 (PracticeSandboxPanel + Zero HUD Overlap at 720p & 1080p) inside live Explore gw_cozy!
 	var sv_cozy_tod69: String = GameConfig.time_of_day
@@ -29925,6 +29926,114 @@ func _run_r139_tests(tree: SceneTree, gw_cozy: Node) -> void:
 # ROUND 108 FAST SMOKE TIER (Triggered ONLY when RCR_VERIFY_SMOKE=1 or --smoke)
 # Keeps default verify_test.tscn full 1,347+ suite 100% unchanged!
 # ==============================================================================
+func _run_r144_tests(tree: SceneTree, gw_cozy: Node) -> void:
+	var lp: Combatant = gw_cozy.local_player as Combatant
+	var wb: Node3D = gw_cozy.world_builder
+	# R144-1: any class can carry any weapon type; E on another type swaps it and drops the held one
+	var sv_wc: String = lp.weapon_class
+	var sv_rar: int = lp.weapon_rarity
+	var sv_life := lp.life_state
+	lp.life_state = Combatant.LifeState.HUMAN
+	var own: String = lp.class_id
+	var other: String = "hunter" if own != "hunter" else "mage"
+	lp.set_weapon_class("")
+	var pk144: LootPickup = gw_cozy._spawn_pickup_authority(lp.global_position + Vector3(1.1, 0.0, 0.0), "weapon", other, 2, 0)
+	var prompt144: String = pk144.get_prompt_text(lp) if pk144 != null else ""
+	if pk144 != null:
+		gw_cozy.request_interact(lp.entity_id, pk144)
+	await tree.process_frame
+	var dropped144: LootPickup = null
+	for q in gw_cozy.pickups.values():
+		if is_instance_valid(q) and not q.picked_up and q.kind == "weapon" and q.class_id == own and q.global_position.distance_to(lp.global_position) < 4.0 and int(q.get_meta("drop_owner_id", -1)) == lp.entity_id:
+			dropped144 = q
+	var wa144: Node = lp._human_node.find_child("WeaponAttachment", true, false) if is_instance_valid(lp._human_node) else null
+	var model_ok144: bool = wa144 != null and String(wa144.get_meta("weapon_path", "")) == String(GameConfig.CLASSES[other]["weapon_model"])
+	var swap_ok144: bool = lp.get_weapon_class() == other and lp.class_id == own and lp.weapon_rarity == 2 and dropped144 != null and model_ok144
+	var def_ok144: bool = String(lp.get_weapon_def()["proj_type"]) == String(GameConfig.CLASSES[other]["proj_type"]) and lp.get_class_def()["id"] == own
+	var auto_block144: bool = dropped144 != null and not gw_cozy.is_pickup_auto_eligible(lp, dropped144)
+	lp._rpc_sync_inventory(lp.weapon_rarity, lp.ability_rarity, lp.shards, lp.hp_potions, lp.armor_potions, lp.hp, lp.armor, lp.kills, lp.damage_dealt, "", -1, -1, -1, -1.0, own)
+	var sync_ok144: bool = lp.get_weapon_class() == own and lp.weapon_class == ""
+	_assert(swap_ok144 and def_ok144 and auto_block144 and sync_ok144 and (prompt144.contains("Swap") or prompt144.contains("สลับ")),
+		"R144-1 Weapon swap on E: %s holds %s (model=%s, old %s dropped=%s, not auto-repicked=%s), weapon stats follow weapon & abilities follow class=%s, LAN sync=%s" % [own, other, str(model_ok144), own, str(dropped144 != null), str(auto_block144), str(def_ok144), str(sync_ok144)])
+	if dropped144 != null:
+		gw_cozy._cfs().remove_pickup_local(dropped144.pickup_id)
+	lp.weapon_rarity = sv_rar
+	lp.set_weapon_class(sv_wc)
+	lp.life_state = sv_life
+	# R144-2: bots pick tactics from the weapon they hold (a Warrior with a bow does not rush in to melee)
+	var bot_src := FileAccess.get_file_as_string("res://scripts/entities/bot_controller.gd")
+	_assert(bot_src.contains('class_id == "warrior" and get_weapon_class() == "warrior" and target.get_weapon_class() != "warrior"') and bot_src.contains('if get_weapon_class() == "warrior" and not enemy_elevated') and bot_src.contains('get_weapon_def()["range_pref"]'),
+		"R144-2 Bot range/rush/flee logic keyed on held weapon type")
+	# R144-3: opened chests keep their lid open (hinged lid split from the chest mesh), reset closes it
+	var ch144: LootChest = null
+	for c in wb.chests:
+		if is_instance_valid(c) and not c.is_opened and not c.is_supply_drop:
+			ch144 = c
+			break
+	var lid_ok144 := false
+	var reset_ok144 := false
+	if ch144 != null:
+		ch144.mark_opened()
+		await tree.create_timer(0.7).timeout
+		lid_ok144 = ch144._lid_pivot != null and ch144._lid_pivot.visible and ch144._lid_pivot.rotation_degrees.x < -80.0
+		ch144.reset_chest()
+		reset_ok144 = not ch144.is_opened and (ch144._lid_pivot == null or not ch144._lid_pivot.is_visible_in_tree())
+	_assert(lid_ok144 and reset_ok144, "R144-3 Opened chest shows its lid swung open (%.0f deg) and reset_chest closes it (lid=%s reset=%s)" % [ch144._lid_pivot.rotation_degrees.x if ch144 != null and ch144._lid_pivot != null else 0.0, str(lid_ok144), str(reset_ok144)])
+	# R144-4: roofs are standable at the visible surface (roof caps), trees/arches/bridges stay skipped
+	var RC144: GDScript = load("res://scripts/world/roof_cap_collider.gd")
+	var skip_ok144: bool = not RC144.is_skipped("ghibli_clockwork_train_station.glb") and RC144.is_skipped("ghibli_spirit_express_train.glb") and not RC144.is_skipped("crystal_lighthouse_tower.glb") and RC144.is_skipped("ghibli_alpine_snow_pine.glb") and not RC144.is_skipped("ghibli_alpine_snow_chalet.glb") and RC144.is_skipped("fantasy_stone_arch_bridge.glb")
+	var caps144: Array = wb.find_children("RoofCapCollision", "CollisionShape3D", true, false)
+	var ray_ok144 := false
+	if not caps144.is_empty():
+		var cap: CollisionShape3D = caps144[0]
+		var faces: PackedVector3Array = (cap.shape as ConcavePolygonShape3D).get_faces()
+		var best_c := Vector3(0, -INF, 0)
+		for t in range(0, faces.size() - 2, 3):
+			var cen: Vector3 = (faces[t] + faces[t + 1] + faces[t + 2]) / 3.0
+			if cen.y > best_c.y:
+				best_c = cen
+		var gc: Vector3 = cap.global_transform * best_c
+		var hit: Dictionary = wb.get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(gc + Vector3(0, 6, 0), gc - Vector3(0, 3, 0), 1))
+		ray_ok144 = not hit.is_empty() and float((hit["position"] as Vector3).y) >= gc.y - 0.3
+	_assert(skip_ok144 and caps144.size() >= 60 and int(wb.get("roof_cap_count")) >= 20 and ray_ok144,
+		"R144-4 Roof caps: %d visible-roof colliders (post-pass %d), downward ray lands on the visible roof=%s, skip rules (train station/lighthouse capped, train/pine/arch-bridge skipped)=%s" % [caps144.size(), int(wb.get("roof_cap_count")), str(ray_ok144), str(skip_ok144)])
+	# R144-5: swim pose in deep water (body pitched flat when moving), none on land
+	var sv_pos: Vector3 = lp.global_position
+	var sv_vel: Vector3 = lp.velocity
+	lp.life_state = Combatant.LifeState.HUMAN
+	lp.global_position = Vector3(sv_pos.x, GameConfig.WATER_LEVEL - 1.0, sv_pos.z)
+	lp.velocity = Vector3(4.0, 0.0, 0.0)
+	var deep144: bool = lp.is_swim_visual()
+	for _i in range(40):
+		lp._update_swim_body(0.05)
+	var pitch144: float = lp._human_node.rotation.x if is_instance_valid(lp._human_node) else 0.0
+	lp.global_position = Vector3(sv_pos.x, GameConfig.WATER_LEVEL + 3.0, sv_pos.z)
+	var land144: bool = lp.is_swim_visual()
+	for _i in range(40):
+		lp._update_swim_body(0.05)
+	var pitch_land144: float = lp._human_node.rotation.x if is_instance_valid(lp._human_node) else 0.0
+	lp.global_position = sv_pos
+	lp.velocity = sv_vel
+	lp.life_state = sv_life
+	_assert(deep144 and not land144 and pitch144 > 1.0 and absf(pitch_land144) < 0.05, "R144-5 Swim pose: deep water swims (crawl pitch %.2f rad), land does not (pitch %.2f)" % [pitch144, pitch_land144])
+	# R144-6: wooden bridge ends rest on stone abutments (visual only, no collider)
+	var abuts144: Array = wb.find_children("BridgeAbutment", "MeshInstance3D", true, false)
+	var abut_ok144: bool = abuts144.size() >= 2 and abuts144.size() % 2 == 0
+	for ab in abuts144:
+		abut_ok144 = abut_ok144 and ab.get_child_count() == 0
+	_assert(abut_ok144, "R144-6 Wooden bridges: %d stone abutments under the deck ends" % abuts144.size())
+	# R144-7: champion streak halo is small and sits above the head (does not block the view)
+	var sv_streak: int = lp.kill_streak
+	lp.kill_streak = Combatant.STREAK_CHAMPION_THRESHOLD
+	lp._refresh_champion_streak_aura()
+	var aura144: Node3D = lp.get_node_or_null("ChampionStreakAura") as Node3D
+	var ring144: MeshInstance3D = aura144.find_child("ChampionHaloRing", true, false) as MeshInstance3D if aura144 != null else null
+	var halo_ok144: bool = aura144 != null and aura144.position.y >= 2.0 and ring144 != null and (ring144.mesh as TorusMesh).outer_radius <= 0.35
+	lp.kill_streak = sv_streak
+	lp._refresh_champion_streak_aura()
+	_assert(halo_ok144, "R144-7 Champion halo above the head (y=%.2f) and small (r=%.2f)" % [aura144.position.y if aura144 != null else 0.0, (ring144.mesh as TorusMesh).outer_radius if ring144 != null else 0.0])
+
+
 func _run_smoke_tests() -> void:
 	var t0_ms: int = Time.get_ticks_msec()
 	var tree := get_tree()
