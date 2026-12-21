@@ -180,8 +180,15 @@ def _master_audio(channels, name, sr=44100, target_rms_db=None, ceiling=0.91):
     return out
 
 
+# Not generated here any more: chicken_cluck.wav is the chicken-form song loop built from a real CC0 recording by
+# scripts/tools/make_chicken_songs.py (see assets/audio/chicken_cluck_SOURCE.txt). Never overwrite it.
+PROTECTED_WAVS = {"chicken_cluck.wav"}
+
+
 def save_wav(name, samples, sr=SR, target_rms_db=None):
     """Save a 16-bit PCM mono WAV with RMS-targeted soft-clipped mastering."""
+    if name in PROTECTED_WAVS:
+        return
     path = os.path.join(OUT_DIR, name)
     arr = np.asarray(samples, dtype=np.float64)
     if arr.size == 0:

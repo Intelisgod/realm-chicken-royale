@@ -1,0 +1,9 @@
+chicken_cluck.wav - chicken-form song loop (14.55 s, 132 BPM, original melody)
+
+Every sound in it is a slice of ONE real recording, pitch-shifted/trimmed/mixed (no synthesis):
+  "Hens Lays" (#0978) by Joseph Sardin - BigSoundBank
+  https://bigsoundbank.com/hens-lays-s0978.html
+  License: CC0 (public domain) - free and royalty-free, attribution not required (credited anyway).
+
+Rebuild: python -I scripts/tools/make_chicken_songs.py <0978.wav> <out_dir>  -> chicken_song_v1.wav
+The game also uses the first 0.19 s as the short one-shot "chicken_buk" (cut at runtime in AudioManager).

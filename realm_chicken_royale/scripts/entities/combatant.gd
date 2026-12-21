@@ -5790,7 +5790,7 @@ func try_chicken_flutter_dash(cam_yaw: float) -> bool:
 
 
 func _play_chicken_flutter_dash_fx(pos: Vector3, fwd_dir: Vector3) -> void:
-	var dash_sfx := "chicken_flutter_dash" if AudioManager.get_stream("chicken_flutter_dash") != null else "chicken_cluck"
+	var dash_sfx := "chicken_flutter_dash" if AudioManager.get_stream("chicken_flutter_dash") != null else "chicken_buk"
 	AudioManager.play_sfx_3d(dash_sfx, pos, -1.5)
 	if world_ref != null and world_ref.has_method("spawn_vfx_burst"):
 		world_ref.call("spawn_vfx_burst", pos + Vector3(0.0, 0.55, 0.0), Color(0.42, 0.94, 1.0), 1.05)
@@ -6116,7 +6116,7 @@ func _execute_emote_local(is_chicken: bool, emote_id: String = "cheer") -> void:
 					_chicken_anim.play(ccl, 0.08)
 					break
 		if emote_id == "cluck":
-			var em_cluck := "chicken_buk" if (is_local_player and AudioManager.is_chicken_loop_active and AudioManager.get_stream("chicken_buk") != null) else "chicken_cluck"
+			var em_cluck := "chicken_buk" if AudioManager.get_stream("chicken_buk") != null else "chicken_cluck"  # chicken_cluck is the 14.5 s song loop
 			AudioManager.play_sfx_3d(em_cluck, global_position)
 		else:
 			AudioManager.play_sfx_3d("chicken_emote_dance", global_position, -2.0)
@@ -6138,7 +6138,7 @@ func _execute_emote_local(is_chicken: bool, emote_id: String = "cheer") -> void:
 		_play_attack_anim(clip_order, _emote_timer)
 		match emote_id:
 			"cluck":
-				AudioManager.play_sfx_3d("chicken_cluck", global_position, -2.0)
+				AudioManager.play_sfx_3d("chicken_buk", global_position, -2.0)
 			"taunt":
 				AudioManager.play_sfx_3d("axe_swing", global_position, -2.0)
 			"thanks", "wave":

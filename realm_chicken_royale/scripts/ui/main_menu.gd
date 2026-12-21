@@ -1146,7 +1146,7 @@ func toggle_chicken_focus() -> void:
 	if _locker_chicken_btn != null:
 		_locker_chicken_btn.text = GameConfig.tr_keyed("Back to Hero", "กลับดูฮีโร่") if _focus_chicken else GameConfig.tr_ui("locker_view_chicken")
 	if _focus_chicken:
-		AudioManager.play_sfx("chicken_cluck", -3.0)
+		AudioManager.play_sfx("chicken_buk", -3.0)
 		_play_stage_cast_vfx(GhibliUI.SKY_CERULEAN, 0.55)
 		if _chicken_anim != null and _chicken_anim.has_animation("Jump"):
 			_chicken_anim.play("Jump")
