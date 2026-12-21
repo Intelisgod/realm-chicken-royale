@@ -626,8 +626,26 @@ func get_local_lan_ips() -> PackedStringArray:
 	return prioritize_lan_ipv4_list(IP.get_local_addresses())
 
 
+# A machine that freezes while entering the match (first-run shader compile, slow disk) stops answering ENet for
+# several seconds; with ENet's default 5-30 s timeout the host dropped that player and a duo bot took over.
+# Tolerate long load hitches. A player who quits normally still leaves at once (ENet sends a disconnect packet).
+const PEER_TIMEOUT_LIMIT := 64
+const PEER_TIMEOUT_MIN_MS := 45000
+const PEER_TIMEOUT_MAX_MS := 90000
+
+
+func _apply_peer_timeout(peer_id: int) -> void:
+	var ep := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+	if ep == null:
+		return
+	var pp: ENetPacketPeer = ep.get_peer(peer_id)
+	if pp != null:
+		pp.set_timeout(PEER_TIMEOUT_LIMIT, PEER_TIMEOUT_MIN_MS, PEER_TIMEOUT_MAX_MS)
+
+
 func _on_peer_connected(id: int) -> void:
 	if multiplayer.is_server():
+		_apply_peer_timeout(id)
 		var assigned_team := 1 if players.size() < 2 else 2
 		players[id] = {
 			"name": "Player %d" % id,
@@ -659,6 +677,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
+	_apply_peer_timeout(1)
 	_rpc_register_player.rpc_id(1, GameConfig.player_name, GameConfig.selected_class, GameConfig.selected_gender, GameConfig.selected_outfit, GameConfig.selected_skin, GameConfig.selected_back_acc, GameConfig.selected_chicken_skin, GameConfig.selected_chicken_hat, GameConfig.selected_headgear, GameConfig.selected_mount_skin, GameConfig.selected_mount_hair, GameConfig.selected_chicken_outfit, GameConfig.selected_hero_hair, GameConfig.selected_hero_hair_color, GameConfig.selected_hero_skin_tone)
 	emit_signal("connection_succeeded")
 

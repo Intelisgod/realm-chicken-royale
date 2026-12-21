@@ -9,7 +9,7 @@ class_name SelfUpdater
 ## RealmChickenRoyale_Windows.zip and RealmChickenRoyale.pck to a release tagged "v<BUILD_VERSION>".
 ## If a release needs a new exe too, put "[exe-update]" in its notes: the button then opens the download page.
 
-const BUILD_VERSION := "2026.12.21c"
+const BUILD_VERSION := "2026.12.21d"
 const REPO := "Intelisgod/realm-chicken-royale"
 const API_LATEST := "https://api.github.com/repos/%s/releases/latest" % REPO
 const RELEASES_PAGE := "https://github.com/%s/releases/latest" % REPO
@@ -63,7 +63,7 @@ func _build_ui() -> void:
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
 	_panel.offset_left = -330
 	_panel.offset_right = -14
-	_panel.offset_top = 14
+	_panel.offset_top = 82  # below the main-menu top bar (~68 px)
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.10, 0.13, 0.12, 0.92)
 	sb.border_color = Color(0.95, 0.78, 0.36)
