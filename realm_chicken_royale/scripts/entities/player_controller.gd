@@ -302,6 +302,7 @@ func _end_hitstop_immediate() -> void:
 
 func _exit_tree() -> void:
 	_end_hitstop_immediate()
+	super._exit_tree()
 
 
 func _update_camera_recoil(delta: float) -> void:

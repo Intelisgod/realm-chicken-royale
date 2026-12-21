@@ -166,8 +166,11 @@ var _ambient_lpf: AudioEffectLowPassFilter = null
 var _sfx_last_played_ms: Dictionary = {}
 var _glider_loop_player: AudioStreamPlayer = null
 var _zipline_loop_player: AudioStreamPlayer = null
+var _chicken_loop_player: AudioStreamPlayer = null
+var _chicken_loop_stream: AudioStream = null
 var is_glider_loop_active: bool = false
 var is_zipline_loop_active: bool = false
+var is_chicken_loop_active: bool = false
 var _streams: Dictionary = {}
 var _pool_2d: Array[AudioStreamPlayer] = []
 var _pool_2d_prio: Array[int] = []
@@ -230,8 +233,9 @@ func _apply_bgm_bus_volume() -> void:
 	if bidx < 0:
 		return
 	var is_muted := (music_volume <= MUTE_EPS)
+	var chicken_bgm_dip := -16.0 if is_chicken_loop_active else 0.0
 	AudioServer.set_bus_mute(bidx, is_muted)
-	AudioServer.set_bus_volume_db(bidx, -80.0 if is_muted else (linear_to_db(music_volume) + _bgm_duck_db))
+	AudioServer.set_bus_volume_db(bidx, -80.0 if is_muted else (linear_to_db(music_volume) + _bgm_duck_db + chicken_bgm_dip))
 
 
 func _apply_sfx_and_ambient_bus_volumes() -> void:
@@ -260,6 +264,15 @@ func _ready() -> void:
 	# R143b: rapid moving-chicken "buk-buk" = first 0.19s of chicken_cluck (buk, buk | ba-GAWK), cut at runtime so
 	# the 415-WAV milestone stays intact. chicken_cluck.wav is imported as plain PCM so its samples can be sliced.
 	_streams["chicken_buk"] = _make_wav_head(_streams.get("chicken_cluck"), 0.19)
+	# Continuous looping copy of chicken_cluck.wav used while the local player is in chicken form
+	# (kept separate from LOOP_STREAMS so the 29/29 stereo world-loop milestone stays intact).
+	var cluck_src := _streams.get("chicken_cluck") as AudioStreamWAV
+	if cluck_src != null:
+		var cluck_loop := cluck_src.duplicate() as AudioStreamWAV
+		cluck_loop.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		cluck_loop.loop_begin = 0
+		cluck_loop.loop_end = int(round(cluck_loop.get_length() * float(cluck_loop.mix_rate)))
+		_chicken_loop_stream = cluck_loop
 	for i in range(12):
 		var p2 := AudioStreamPlayer.new()
 		p2.bus = BUS_SFX
@@ -309,6 +322,12 @@ func _ready() -> void:
 	_zipline_loop_player.bus = BUS_AMBIENT
 	_zipline_loop_player.volume_db = -80.0
 	add_child(_zipline_loop_player)
+
+	_chicken_loop_player = AudioStreamPlayer.new()
+	_chicken_loop_player.name = "ChickenFormLoopPlayer"
+	_chicken_loop_player.bus = BUS_SFX
+	_chicken_loop_player.volume_db = -2.0
+	add_child(_chicken_loop_player)
 
 	for bi in range(2):
 		var bp := AudioStreamPlayer.new()
@@ -538,12 +557,16 @@ func set_master_volume(val: float, persist: bool = true) -> void:
 			_glider_loop_player.stop()
 		if _zipline_loop_player != null and _zipline_loop_player.playing:
 			_zipline_loop_player.stop()
+		if _chicken_loop_player != null and _chicken_loop_player.playing:
+			_chicken_loop_player.stop()
 	elif prev_muted:
 		if is_world_ambient_active and sfx_volume > MUTE_EPS:
 			start_world_ambient(_ambient_base_db)
 		if sfx_volume > MUTE_EPS:
 			set_tension_level(tension_level)
 			set_storm_wind_level(storm_wind_level)
+			if is_chicken_loop_active:
+				set_chicken_loop(true)
 		if not _active_biome_track.is_empty() and sfx_volume > MUTE_EPS:
 			_refresh_biome_ambience_volume(true)
 	if persist:
@@ -581,6 +604,8 @@ func set_sfx_volume(val: float, persist: bool = true) -> void:
 			_glider_loop_player.stop()
 		if _zipline_loop_player != null and _zipline_loop_player.playing:
 			_zipline_loop_player.stop()
+		if _chicken_loop_player != null and _chicken_loop_player.playing:
+			_chicken_loop_player.stop()
 	else:
 		if _ambient_player != null:
 			_ambient_player.volume_db = _ambient_base_db + AMBIENT_MAKEUP_DB + _indoor_dip_db()
@@ -589,6 +614,8 @@ func set_sfx_volume(val: float, persist: bool = true) -> void:
 		set_tension_level(tension_level)
 		set_storm_wind_level(storm_wind_level)
 		_refresh_biome_ambience_volume(true)
+		if is_chicken_loop_active and master_volume > MUTE_EPS:
+			set_chicken_loop(true)
 	if persist:
 		_has_unsaved_audio = false
 		GameConfig.save_settings(master_volume, sfx_volume, music_volume, output_device)
@@ -945,6 +972,28 @@ func set_zipline_pulley_loop(active: bool, speed_ratio: float = 1.0) -> void:
 		_zipline_loop_player.play()
 
 
+func set_chicken_loop(active: bool) -> void:
+	var changed := (is_chicken_loop_active != active)
+	is_chicken_loop_active = active
+	if changed:
+		_apply_bgm_bus_volume()
+	if _chicken_loop_player == null:
+		return
+	if not active or sfx_volume <= MUTE_EPS or master_volume <= MUTE_EPS or DisplayServer.get_name() == "headless":
+		if _chicken_loop_player.playing:
+			_chicken_loop_player.stop()
+		return
+	var st: AudioStream = _chicken_loop_stream if _chicken_loop_stream != null else get_stream("chicken_cluck")
+	if st == null:
+		return
+	if _chicken_loop_player.stream != st:
+		_chicken_loop_player.stream = st
+	_chicken_loop_player.volume_db = -2.0 + SFX_MAKEUP_DB
+	_chicken_loop_player.pitch_scale = 1.0
+	if not _chicken_loop_player.playing:
+		_chicken_loop_player.play()
+
+
 func stop_world_ambient() -> void:
 	is_world_ambient_active = false
 	is_indoor_muffled = false
@@ -959,6 +1008,7 @@ func stop_world_ambient() -> void:
 		_biome_amb_player.stop()
 	set_glider_wind_loop(false)
 	set_zipline_pulley_loop(false)
+	set_chicken_loop(false)
 	set_tension_level(0.0)
 	set_storm_wind_level(0.0)
 

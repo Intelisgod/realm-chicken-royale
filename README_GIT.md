@@ -8,6 +8,16 @@ Repo นี้เป็น public ใครก็โหลดได้ แต่
 โหลด `RealmChickenRoyale_Windows.zip` → แตกไฟล์ → ดับเบิลคลิก `RealmChickenRoyale.exe`
 (อย่าใช้ปุ่ม Code → Download ZIP เพราะไฟล์โมเดล/เสียงจะไม่มาด้วย เกมจึงเปิดไม่ได้)
 
+**อัปเดตในเกม** (ตั้งแต่เวอร์ชัน 2026.12.21c): เปิดเกมแล้วถ้ามีเวอร์ชันใหม่ จะมีกล่อง "มีเวอร์ชันใหม่" มุมขวาบนของหน้าเมนู
+กด **อัปเดตเลย** → เกมโหลดไฟล์ใหม่ ปิดตัวเอง แล้วเปิดใหม่ให้เอง ไม่ต้องโหลด zip อีก
+(เก็บโฟลเดอร์เกมไว้ที่ที่เขียนไฟล์ได้ เช่น Documents หรือ Desktop อย่าไว้ใน Program Files)
+
+### ออกเวอร์ชันใหม่ (สำหรับคนทำเกม)
+1. แก้ `BUILD_VERSION` ใน `realm_chicken_royale/scripts/ui/self_updater.gd` เป็นเวอร์ชันใหม่ (เช่น `2026.12.22`)
+2. `tools/export_windows_release.ps1 -PackOnly` → ได้ `build/RealmChickenRoyale.pck` แล้วทำ zip ใหม่
+3. สร้าง Release แท็ก `v<BUILD_VERSION>` แนบ **ทั้ง** `RealmChickenRoyale_Windows.zip` และ `RealmChickenRoyale.pck`
+   ถ้ารุ่นนั้นต้องเปลี่ยน exe ด้วย ให้ใส่ `[exe-update]` ในคำอธิบาย Release เกมจะพาไปหน้าดาวน์โหลดแทน
+
 ## ครั้งแรก: โหลดโปรเจกต์ไว้แก้ไข
 
 **แบบง่ายสุด (GitHub Desktop)**

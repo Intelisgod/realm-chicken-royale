@@ -1603,8 +1603,15 @@ func get_active_channel_info() -> Dictionary:
 	return {"active": false, "kind": "", "label": "", "progress": 0.0, "time_left": 0.0, "color": Color.WHITE}
 
 
+func _exit_tree() -> void:
+	if is_local_player and AudioManager != null and AudioManager.has_method("set_chicken_loop") and AudioManager.is_chicken_loop_active:
+		AudioManager.call("set_chicken_loop", false)
+
+
 func _physics_process(delta: float) -> void:
 	if life_state == LifeState.ELIMINATED:
+		if is_local_player and AudioManager.is_chicken_loop_active:
+			AudioManager.set_chicken_loop(false)
 		return
 
 	var duel_od_cd := 1.30 if (world_ref != null and "is_duel_overdrive" in world_ref and world_ref.is_duel_overdrive) else 1.0
@@ -1693,8 +1700,12 @@ func _physics_process(delta: float) -> void:
 		_mount_road_dust_cd = 0.0
 	if life_state == LifeState.CHICKEN:
 		_chicken_dash_timer = maxf(0.0, _chicken_dash_timer - delta)
+		if is_local_player and not AudioManager.is_chicken_loop_active:
+			AudioManager.set_chicken_loop(true)
 	else:
 		_chicken_dash_timer = 0.0
+		if is_local_player and AudioManager.is_chicken_loop_active:
+			AudioManager.set_chicken_loop(false)
 	shield_ward_timer = maxf(0.0, shield_ward_timer - delta)
 	field_anvil_cooldown = maxf(0.0, field_anvil_cooldown - delta)
 	if storm_ward_timer > 0.0:
@@ -4416,6 +4427,8 @@ func _refresh_state_visuals() -> void:
 		_chicken_anim.stop()
 	if life_state != LifeState.CHICKEN:
 		is_chicken_clutch = false
+	if is_local_player and AudioManager != null and AudioManager.has_method("set_chicken_loop"):
+		AudioManager.call("set_chicken_loop", life_state == LifeState.CHICKEN)
 	_refresh_chicken_clutch_aura()
 	if life_state != LifeState.MOUNTED:
 		mount_spur_timer = 0.0
@@ -6103,7 +6116,8 @@ func _execute_emote_local(is_chicken: bool, emote_id: String = "cheer") -> void:
 					_chicken_anim.play(ccl, 0.08)
 					break
 		if emote_id == "cluck":
-			AudioManager.play_sfx_3d("chicken_cluck", global_position)
+			var em_cluck := "chicken_buk" if (is_local_player and AudioManager.is_chicken_loop_active and AudioManager.get_stream("chicken_buk") != null) else "chicken_cluck"
+			AudioManager.play_sfx_3d(em_cluck, global_position)
 		else:
 			AudioManager.play_sfx_3d("chicken_emote_dance", global_position, -2.0)
 	else:
@@ -8811,7 +8825,10 @@ func _rpc_sync_inventory(w_rar: int, ab_rar: int, sh: int, h_pot: int, a_pot: in
 
 @rpc("authority", "call_local", "unreliable")
 func _rpc_play_cluck(pos: Vector3, cluck_id: int = 0) -> void:
-	var sfx := "chicken_cluck" if cluck_id == 0 or AudioManager.get_stream("chicken_buk") == null else "chicken_buk"
+	# Local player plays chicken_cluck continuously via AudioManager.set_chicken_loop(true) while in chicken form.
+	if is_local_player:
+		return
+	var sfx := "chicken_buk" if AudioManager.get_stream("chicken_buk") != null else ("chicken_cluck" if cluck_id == 0 else "chicken_cluck")
 	AudioManager.play_sfx_3d(sfx, pos, _cluck_volume_db() + (2.5 if sfx == "chicken_buk" else 0.0), 0.12)
 
 

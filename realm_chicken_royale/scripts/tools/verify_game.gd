@@ -29885,6 +29885,41 @@ func _run_r139_tests(tree: SceneTree, gw_cozy: Node) -> void:
 	_assert(ctrl_ok140 and hide_ok140 and keep_ok140 and sb_ok140 and fit_ok140 and flash_ok140 and chip_ok140 and expand_ok140 and chip_gone_ok140 and restore_ok140, "R140-2 Minimal HUD live (ctrl=%s hide=%s keep=%s sandbox_chip=%s fit=%s flash=%s perk_chip=%s expand=%s chip_gone=%s restore=%s) verified" % [str(ctrl_ok140), str(hide_ok140), str(keep_ok140), str(sb_ok140), str(fit_ok140), str(flash_ok140), str(chip_ok140), str(expand_ok140), str(chip_gone_ok140), str(restore_ok140)])
 	await tree.process_frame
 
+	# R140-3: Continuous chicken_cluck loop plays the entire time local player is in chicken form & stops cleanly on exit
+	var cluck_loop_wav140: AudioStreamWAV = AudioManager._chicken_loop_stream as AudioStreamWAV
+	var loop_wav_ok140: bool = (
+		cluck_loop_wav140 != null
+		and cluck_loop_wav140.mix_rate == 44100
+		and cluck_loop_wav140.loop_mode == AudioStreamWAV.LOOP_FORWARD
+		and cluck_loop_wav140.get_length() > 10.0
+		and AudioManager._chicken_loop_player != null
+	)
+	var sv_ls140: int = lp139.life_state
+	var sv_ct140: float = lp139.chicken_timer
+	var bgm_idx140: int = AudioServer.get_bus_index(AudioManager.BUS_BGM)
+	var bgm_before140: float = AudioServer.get_bus_volume_db(bgm_idx140) if bgm_idx140 >= 0 else 0.0
+	lp139.life_state = Combatant.LifeState.CHICKEN
+	lp139.chicken_timer = 15.0
+	lp139._refresh_state_visuals()
+	await tree.physics_frame
+	var on_flag140: bool = AudioManager.is_chicken_loop_active
+	var playing_ok140: bool = (DisplayServer.get_name() == "headless") or AudioManager._chicken_loop_player.playing
+	var bgm_dipped140: bool = (bgm_idx140 < 0 or AudioManager.music_volume <= AudioManager.MUTE_EPS) or (AudioServer.get_bus_volume_db(bgm_idx140) < bgm_before140 - 10.0)
+	lp139.life_state = Combatant.LifeState.HUMAN
+	lp139._refresh_state_visuals()
+	await tree.physics_frame
+	var off_human140: bool = (not AudioManager.is_chicken_loop_active) and (not AudioManager._chicken_loop_player.playing)
+	lp139.life_state = Combatant.LifeState.CHICKEN
+	lp139._refresh_state_visuals()
+	lp139.life_state = Combatant.LifeState.ELIMINATED
+	await tree.physics_frame
+	var off_elim140: bool = (not AudioManager.is_chicken_loop_active) and (not AudioManager._chicken_loop_player.playing)
+	lp139.life_state = sv_ls140
+	lp139.chicken_timer = sv_ct140
+	lp139._refresh_state_visuals()
+	_assert(loop_wav_ok140 and on_flag140 and playing_ok140 and bgm_dipped140 and off_human140 and off_elim140, "R140-3 Continuous Chicken Song Loop (wav=%s on=%s play=%s bgm_dip=%s off_human=%s off_elim=%s) verified" % [str(loop_wav_ok140), str(on_flag140), str(playing_ok140), str(bgm_dipped140), str(off_human140), str(off_elim140)])
+	await tree.process_frame
+
 
 # ==============================================================================
 # ROUND 108 FAST SMOKE TIER (Triggered ONLY when RCR_VERIFY_SMOKE=1 or --smoke)

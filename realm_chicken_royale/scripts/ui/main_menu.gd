@@ -320,6 +320,7 @@ func _ready() -> void:
 	_build_ui()
 	_refresh_class_preview()
 	AudioManager.play_bgm("bgm_ghibli_menu", 0.9, -11.5)
+	add_child(SelfUpdater.new())  # release build only: "new version - update" button (GitHub Releases)
 
 	NetworkManager.lobby_updated.connect(_on_lobby_updated)
 	NetworkManager.game_starting.connect(_on_game_starting)
