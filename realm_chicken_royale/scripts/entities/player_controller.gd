@@ -10,6 +10,7 @@ const RECOIL_STIFFNESS: float = 120.0
 const RECOIL_DAMPING: float = 21.0
 const CAM_WALL_MARGIN: float = 0.24
 const CAM_MIN_DIST: float = 1.35
+const CAM_CEILING_MIN_DIST: float = 0.45
 const CAM_PULL_IN_SPEED: float = 16.0
 const CAM_PULL_OUT_SPEED: float = 6.5
 const CAM_SHOULDER_OFFSET_X: float = 0.58
@@ -218,7 +219,9 @@ static func compute_gamepad_look_vector(raw_stick: Vector2, deadzone: float = 0.
 	if mag <= dz:
 		return Vector2.ZERO
 	var norm: float = clampf((mag - dz) / maxf(0.05, 1.0 - dz), 0.0, 1.0)
-	var outer_boost: float = 0.42 * clampf((norm - 0.84) / 0.16, 0.0, 1.0)
+	# R143b: the +42% outer boost used to ramp in over the last 16% of travel, so on short-throw sticks (Switch Pro /
+	# Joy-Con) turn speed doubled almost instantly near the rim and felt jerky. Ease it in over the outer 40% instead.
+	var outer_boost: float = 0.42 * smoothstep(0.60, 1.0, norm)
 	var curved: float = pow(norm, 1.95) * (1.0 + outer_boost)
 	return (raw_stick / mag) * curved
 
@@ -264,10 +267,14 @@ func apply_gamepad_look(raw_stick: Vector2, delta: float, is_ads_active: bool = 
 func _poll_gamepad_look(delta: float) -> void:
 	if _ui_blocked or is_photo_mode_active() or Input.get_connected_joypads().is_empty():
 		return
-	var dev: int = GameConfig.last_joy_device_id
-	var rx: float = Input.get_joy_axis(dev, JOY_AXIS_RIGHT_X)
-	var ry: float = Input.get_joy_axis(dev, JOY_AXIS_RIGHT_Y)
-	var raw := Vector2(rx, ry)
+	# R143b: read the right stick of EVERY connected pad and use the strongest. Only reading last_joy_device_id made the
+	# camera stutter when one controller shows up as two devices (Joy-Con L+R pair, Steam Input virtual pad + the real
+	# Switch Pro): moving the left stick flipped the "last device" to the one without a right stick -> look input 0.
+	var raw := Vector2.ZERO
+	for dev in Input.get_connected_joypads():
+		var v := Vector2(Input.get_joy_axis(dev, JOY_AXIS_RIGHT_X), Input.get_joy_axis(dev, JOY_AXIS_RIGHT_Y))
+		if v.length_squared() > raw.length_squared():
+			raw = v
 	if raw.length() > GameConfig.gamepad_deadzone:
 		apply_gamepad_look(raw, delta, _is_ads)
 
@@ -772,7 +779,7 @@ func _process(delta: float) -> void:
 	_cam_h_cur = lerpf(_cam_h_cur, target_cam_h, clampf(delta * 14.0, 0.0, 1.0))
 	var target_slide_drop: float = -0.46 if is_low_profile() else 0.0
 	_slide_cam_offset = lerpf(_slide_cam_offset, target_slide_drop, clampf(delta * 14.0, 0.0, 1.0))
-	_cam_pivot.position = Vector3(0.0, _cam_h_cur + _landing_dip_offset + _slide_cam_offset, 0.0)
+	_cam_pivot.position = Vector3(0.0, _ceiling_capped_cam_h(_cam_h_cur + _landing_dip_offset + _slide_cam_offset, delta), 0.0)
 	var eff_pitch: float = clampf(_cam_pitch + _recoil_pitch_rad, -1.20, 0.90)
 	var eff_yaw: float = _cam_yaw + _recoil_yaw_rad
 	_cam_pivot.rotation = Vector3(eff_pitch, eff_yaw, 0.0)
@@ -1109,11 +1116,43 @@ func _collect_camera_probe_excludes() -> Array[RID]:
 	return excludes
 
 
+# Jumping indoors lifted the camera pivot (head + 1.55m) and the shoulder boom through the 1F ceiling slab, so the
+# boom probe started above it and the player saw the 2F room. Keep pivot + boom origin under any ceiling overhead.
+var _cam_ceiling_h: float = INF
+
+
+func _ceiling_capped_cam_h(want_h: float, delta: float) -> float:
+	if not is_inside_tree() or get_world_3d() == null:
+		return want_h
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return want_h
+	var base := global_position + Vector3(0.0, 0.9, 0.0)
+	var need := want_h + CAM_SHOULDER_OFFSET_Y + CAM_WALL_MARGIN + 0.12
+	var q := PhysicsRayQueryParameters3D.create(base, global_position + Vector3(0.0, need, 0.0), 1)
+	q.collide_with_areas = false
+	q.collide_with_bodies = true
+	q.exclude = _collect_camera_probe_excludes()
+	var res := space.intersect_ray(q)
+	var cap := INF
+	if not res.is_empty():
+		cap = (res["position"] as Vector3).y - global_position.y - CAM_SHOULDER_OFFSET_Y - CAM_WALL_MARGIN - 0.12
+		cap = maxf(cap, 0.95)
+	# drop to the cap instantly (never show the floor above), ease back up when the ceiling is gone
+	var tgt := cap if is_finite(cap) else want_h + 0.5
+	if tgt < _cam_ceiling_h:
+		_cam_ceiling_h = tgt
+	else:
+		_cam_ceiling_h = lerpf(_cam_ceiling_h, tgt, clampf(delta * 6.0, 0.0, 1.0))
+	return minf(want_h, _cam_ceiling_h)
+
+
 func _update_indoor_camera_boom(delta: float, target_len: float) -> void:
 	if _cam_pivot == null or _spring_arm == null or _camera == null:
 		return
 	var max_dist: float = maxf(CAM_MIN_DIST, target_len)
 	var desired_dist: float = max_dist
+	var boom_blocked := false
 	var side_sign: float = -1.0 if _cam_shoulder_side < 0.0 else 1.0
 	var desired_shoulder_mag: float = CAM_SHOULDER_OFFSET_X
 	var dt: float = clampf(delta, 0.0, 0.1)
@@ -1170,6 +1209,7 @@ func _update_indoor_camera_boom(delta: float, target_len: float) -> void:
 			var unsafe_frac: float = float(cast_res[1])
 			if safe_frac < 0.999 and unsafe_frac > 0.001:
 				desired_dist = max_dist * safe_frac
+				boom_blocked = true
 			elif safe_frac <= 0.001 and unsafe_frac <= 0.001:
 				# Tight corner where shoulder origin touches geometry: raycast from safe head pivot
 				var fb_end: Vector3 = arm_origin + cam_back * (max_dist + CAM_WALL_MARGIN)
@@ -1181,14 +1221,22 @@ func _update_indoor_camera_boom(delta: float, target_len: float) -> void:
 				if not fb_res.is_empty():
 					var fb_hit: Vector3 = fb_res["position"] as Vector3
 					desired_dist = maxf(0.0, (fb_hit - arm_origin).dot(cam_back) - CAM_WALL_MARGIN)
+					boom_blocked = true
 				else:
 					desired_dist = CAM_MIN_DIST
 
 	# 3. Clamp >= 1.35m min shoulder distance so camera NEVER clips inside hero head mesh, then asymmetric smooth lerp
-	var clamped_desired: float = clampf(desired_dist, CAM_MIN_DIST, max_dist)
+	# R143b: except when the boom rises into a CEILING (looking down indoors, esp. mid-jump): there the 1.35m floor and
+	# the eased pull-in pushed the camera through the slab into the room above. Snap in and allow it closer.
+	var ceiling_block: bool = boom_blocked and cam_back.y > 0.25
+	var min_d: float = CAM_CEILING_MIN_DIST if ceiling_block else CAM_MIN_DIST
+	var clamped_desired: float = clampf(desired_dist, min_d, max_dist)
 	var pull_rate: float = CAM_PULL_IN_SPEED if clamped_desired < _cam_cur_dist else CAM_PULL_OUT_SPEED
 	var alpha: float = 1.0 - exp(-pull_rate * dt)
-	_cam_cur_dist = clampf(lerpf(_cam_cur_dist, clamped_desired, alpha), CAM_MIN_DIST, max_dist)
+	if ceiling_block and clamped_desired < _cam_cur_dist:
+		_cam_cur_dist = clamped_desired
+	else:
+		_cam_cur_dist = clampf(lerpf(_cam_cur_dist, clamped_desired, alpha), min_d, max_dist)
 	_spring_arm.spring_length = _cam_cur_dist
 	_camera.position = Vector3(0.0, 0.0, _cam_cur_dist)
 

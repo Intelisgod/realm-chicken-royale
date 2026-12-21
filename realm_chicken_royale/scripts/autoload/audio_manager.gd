@@ -136,7 +136,7 @@ const VOICE_PRIORITY_HIGH := [
 
 const VOICE_PRIORITY_LOW := [
 	"footstep_grass", "footstep_stone", "snow_crunch_step", "desert_sand_step", "indoor_wood_step", "footstep_water",
-	"horse_gallop", "wing_flap", "sea_bubble_pop", "chicken_cluck",
+	"horse_gallop", "wing_flap", "sea_bubble_pop",
 	"waterwheel_chime", "firefly_chime_ambient", "forge_hammer_clink",
 	"bush_rustle_meadow", "snow_holly_crunch", "bridge_plank_step"
 ]
@@ -257,6 +257,9 @@ func _ready() -> void:
 				wav.loop_end = int(round(wav.get_length() * float(wav.mix_rate)))
 				st = wav
 			_streams[sfx] = st
+	# R143b: rapid moving-chicken "buk-buk" = first 0.19s of chicken_cluck (buk, buk | ba-GAWK), cut at runtime so
+	# the 415-WAV milestone stays intact. chicken_cluck.wav is imported as plain PCM so its samples can be sliced.
+	_streams["chicken_buk"] = _make_wav_head(_streams.get("chicken_cluck"), 0.19)
 	for i in range(12):
 		var p2 := AudioStreamPlayer.new()
 		p2.bus = BUS_SFX
@@ -365,6 +368,27 @@ func get_bgm_duck_db() -> float:
 
 func is_bgm_ducked() -> bool:
 	return _bgm_duck_db < -0.25 or _bgm_duck_timer > 0.0
+
+
+func _make_wav_head(src: AudioStream, seconds: float) -> AudioStream:
+	var w := src as AudioStreamWAV
+	if w == null or w.format != AudioStreamWAV.FORMAT_16_BITS or w.data.is_empty():
+		return src
+	var ch := 2 if w.stereo else 1
+	var frames := mini(int(seconds * w.mix_rate), w.data.size() / (2 * ch))
+	var data := w.data.slice(0, frames * 2 * ch)
+	var fade := mini(frames, int(0.012 * w.mix_rate))  # 12 ms fade-out to avoid a click
+	for f in range(frames - fade, frames):
+		var g := float(frames - f) / float(fade)
+		for c in range(ch):
+			var o := (f * ch + c) * 2
+			data.encode_s16(o, int(data.decode_s16(o) * g))
+	var out := AudioStreamWAV.new()
+	out.format = AudioStreamWAV.FORMAT_16_BITS
+	out.mix_rate = w.mix_rate
+	out.stereo = w.stereo
+	out.data = data
+	return out
 
 
 func get_sfx_priority(sfx_name: String) -> int:

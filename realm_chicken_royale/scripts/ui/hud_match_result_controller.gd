@@ -192,9 +192,7 @@ func build_result_overlay() -> void:
 		pod_root.add_child(dl)
 
 	var pod_cam := Camera3D.new()
-	pod_cam.fov = 40.0
-	pod_cam.position = Vector3(0.06, 1.70, 4.75)
-	pod_cam.look_at_from_position(pod_cam.position, Vector3(0.06, 0.92, 0.0), Vector3.UP)
+	setup_podium_camera(pod_cam)
 	pod_root.add_child(pod_cam)
 	hud._victory_podium_cam = pod_cam
 
@@ -480,6 +478,22 @@ func build_result_overlay() -> void:
 	hud._result_menu_btn = menu_btn
 
 
+const PODIUM_HERO_X := -0.46
+const PODIUM_CHICKEN_X := 0.56
+# Red top of victory_podium_3d.glb is at y 0.739 (gold rim 0.945); scaled 0.85 -> 0.63. Hero and chicken used to stand
+# at y 0, sunk 0.63 m into it, so the rim hid the chicken's lower half (and the hero's legs).
+const PODIUM_TOP_Y := 0.63
+
+
+# The podium column is tall and narrow (~268 x 560 px), so a vertical FOV cut the hero and the chicken off at the
+# sides. Frame by WIDTH instead: always show hero (+ raised arms / weapon) and chicken side by side, whatever height.
+static func setup_podium_camera(cam: Camera3D) -> void:
+	cam.keep_aspect = Camera3D.KEEP_WIDTH
+	cam.fov = 27.0
+	cam.position = Vector3(0.05, 2.30, 4.60)
+	cam.look_at_from_position(cam.position, Vector3(0.05, 1.48, 0.0), Vector3.UP)
+
+
 func populate_victory_podium() -> void:
 	var piv: Node3D = hud._victory_podium_pivot
 	if piv == null or DisplayServer.get_name() == "headless":
@@ -514,7 +528,7 @@ func populate_victory_podium() -> void:
 		var hero_m := built["node"] as Node3D
 		var pose_y := 0.14 if p_cls == "mage" else 0.0
 		var pose_yaw := 14.0 if p_cls == "warrior" else (6.0 if p_cls == "mage" else (-14.0 if p_cls == "assassin" else 22.0))
-		hero_m.position = Vector3(-0.46, pose_y, 0.02)
+		hero_m.position = Vector3(PODIUM_HERO_X, PODIUM_TOP_Y + pose_y, 0.02)
 		hero_m.rotation_degrees = Vector3(0.0, pose_yaw, 0.0)
 		var p_wr: int = pl.weapon_rarity if is_instance_valid(pl) else 3
 		SkinApplier.swap_weapon_model_tier(hero_m, p_cls, p_wr)
@@ -536,7 +550,7 @@ func populate_victory_podium() -> void:
 		var vring_mi := MeshInstance3D.new()
 		vring_mi.name = "VictoryClassAuraRing"
 		vring_mi.mesh = vring
-		vring_mi.position = Vector3(-0.46, 0.05, 0.02)
+		vring_mi.position = Vector3(PODIUM_HERO_X, PODIUM_TOP_Y + 0.02, 0.02)
 		vring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		piv.add_child(vring_mi)
 		var ap := built["anim"] as AnimationPlayer
@@ -557,7 +571,7 @@ func populate_victory_podium() -> void:
 		var c_ps: PackedScene = load(ch_path)
 		if c_ps != null:
 			var ch_m := c_ps.instantiate() as Node3D
-			ch_m.position = Vector3(0.56, 0.0, 0.30)
+			ch_m.position = Vector3(PODIUM_CHICKEN_X, PODIUM_TOP_Y, 0.30)
 			ch_m.scale = Vector3.ONE * 0.85
 			ch_m.rotation_degrees = Vector3(0.0, -18.0, 0.0)
 			SkinApplier.apply_chicken_style(ch_m, p_cskn, p_chat, p_coutfit)

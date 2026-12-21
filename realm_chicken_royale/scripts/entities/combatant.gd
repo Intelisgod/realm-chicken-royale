@@ -465,6 +465,8 @@ var _bush_rustle_cd: float = 0.0
 var _leap_slam_pending: bool = false
 var _last_glow_rarity: int = -1
 var _cluck_sfx_timer: float = 0.0
+var _cluck_prev_vy: float = 0.0
+var _cluck_count: int = 0
 var _gallop_sfx_timer: float = 0.0
 var _footstep_dust_cd: float = 0.0
 var _out_of_combat_timer: float = 0.0
@@ -3410,13 +3412,24 @@ func _process_host_timers(delta: float) -> void:
 				_last_chicken_tick_sec = sec_left
 				AudioManager.play_sfx("countdown_tick", -3.5, 0.0)
 				AudioManager.play_sfx("chicken_clutch_heartbeat", -3.0, 0.0)
+		# R143b: chickens cluck nonstop. Moving = rapid "buk" every ~0.5s with a full "ba-GAWK" every few
+		# (your noise gives you away); standing still = slower clucks; a hop always clucks.
+		var planar_speed: float = Vector2(velocity.x, velocity.z).length()
+		var hopped: bool = velocity.y > 2.5 and _cluck_prev_vy <= 2.5
+		_cluck_prev_vy = velocity.y
 		_cluck_sfx_timer -= delta
-		if _cluck_sfx_timer <= 0.0:
-			_cluck_sfx_timer = randf_range(2.2, 3.6)
+		if _cluck_sfx_timer <= 0.0 or hopped:
+			var moving: bool = planar_speed > 1.2
+			var full: bool = hopped or _cluck_count % (3 if moving else 2) == 0
+			_cluck_count += 1
+			_cluck_sfx_timer = randf_range(0.42, 0.62) if moving else randf_range(1.3, 2.1)
+			if full:
+				_cluck_sfx_timer += 0.2
+			var cluck_id: int = 0 if full else 1
 			if NetworkManager.is_networked:
-				_rpc_play_cluck.rpc(global_position)
+				_rpc_play_cluck.rpc(global_position, cluck_id)
 			else:
-				AudioManager.play_sfx_3d("chicken_cluck", global_position)
+				_rpc_play_cluck(global_position, cluck_id)
 		if chicken_timer <= 0.0:
 			_revive_from_chicken_authority()
 	else:
@@ -8797,8 +8810,14 @@ func _rpc_sync_inventory(w_rar: int, ab_rar: int, sh: int, h_pot: int, a_pot: in
 
 
 @rpc("authority", "call_local", "unreliable")
-func _rpc_play_cluck(pos: Vector3) -> void:
-	AudioManager.play_sfx_3d("chicken_cluck", pos)
+func _rpc_play_cluck(pos: Vector3, cluck_id: int = 0) -> void:
+	var sfx := "chicken_cluck" if cluck_id == 0 or AudioManager.get_stream("chicken_buk") == null else "chicken_buk"
+	AudioManager.play_sfx_3d(sfx, pos, _cluck_volume_db() + (2.5 if sfx == "chicken_buk" else 0.0), 0.12)
+
+
+# R143b: your own chicken sits ~4.8 m from the camera and was easy to miss under music/ambience; lift it a little.
+func _cluck_volume_db() -> float:
+	return 1.0 if is_local_player else -2.0
 
 
 @rpc("any_peer", "reliable")

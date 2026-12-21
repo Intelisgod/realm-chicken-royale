@@ -10493,18 +10493,45 @@ def _glottal_cluck_syllable(dur, f_arr, sr=44100, formants=((720.0, 180.0, 1.0),
     return vox * env
 
 
+def _hen_syllable(dur, f_arr, sr=44100, rasp=0.55, breath=0.05, seed=0,
+                  formants=((1050.0, 260.0, 1.0), (2250.0, 380.0, 0.85), (3450.0, 520.0, 0.42))):
+    """Harsh hen-like syllable: bright pulse train + subharmonic rasp + jitter + breath, through beak formants."""
+    n = max(16, int(round(dur * sr)))
+    t = np.arange(n) / float(sr)
+    rng = np.random.default_rng(seed)
+    f = np.asarray(f_arr, dtype=np.float64) * (1.0 + 0.018 * _fft_filter(rng.standard_normal(n), sr, lp_hz=60.0) / 0.12)
+    ph = np.cumsum(math.tau * f / float(sr))
+    src = sum((1.0 / k ** 0.8) * np.sin(k * ph) for k in range(1, 22))
+    src *= 1.0 + rasp * np.sin(0.5 * ph)  # period-doubling "squawk" roughness
+    src += breath * _fft_filter(rng.standard_normal(n), sr, hp_hz=900.0, lp_hz=5200.0) * 3.0
+    vox = _formant_filter(src, sr, formants)
+    env = np.minimum(1.0, t / 0.006) * np.minimum(1.0, np.maximum(0.0, (dur - t) / 0.035))
+    return vox * env
+
+
 def _core_chicken_cluck(sr=44100):
-    dur = 0.26
+    # R143b: recognisable hen call "buk-buk ba-GAWK!" (0.58s). The old 0.26s soft double-boop was not heard as a chicken.
+    dur = 0.58
     n = int(round(dur * sr))
     buf = np.zeros(n, dtype=np.float64)
-    # Double playful formant-filtered cluck ("bawk-buk!")
-    for st, d, f0, f1, a in [(0.0, 0.095, 290.0, 460.0, 0.85), (0.125, 0.115, 420.0, 260.0, 0.78)]:
+    parts = [
+        # start, len, f0 curve (a->b->c), amp, rasp
+        (0.000, 0.060, (430.0, 470.0, 360.0), 0.55, 0.45),   # buk
+        (0.105, 0.060, (440.0, 480.0, 370.0), 0.58, 0.45),   # buk
+        (0.215, 0.055, (470.0, 540.0, 500.0), 0.62, 0.35),   # ba-
+        (0.285, 0.285, (640.0, 860.0, 520.0), 1.00, 0.70),   # GAWK!
+    ]
+    for i, (st, d, (fa, fb, fc), a, rasp) in enumerate(parts):
         s0 = int(round(st * sr))
         nl = min(n - s0, int(round(d * sr)))
         p = np.linspace(0.0, 1.0, nl)
-        f_arr = f0 + (f1 - f0) * np.sin(math.pi * 0.5 * p)
-        buf[s0:s0 + nl] += _glottal_cluck_syllable(nl / float(sr), f_arr, sr) * a
-    return _short_room(buf, sr, rt60=0.14, wet=0.10, seed=1501)
+        f_arr = np.where(p < 0.3, fa + (fb - fa) * (p / 0.3), fb + (fc - fb) * (np.maximum(0.0, p - 0.3) / 0.7) ** 1.3)
+        syl = _hen_syllable(nl / float(sr), f_arr, sr, rasp=rasp, seed=1501 + i)
+        if i == 3:
+            q = np.linspace(0.0, 1.0, nl)
+            syl *= 0.55 + 0.45 * np.minimum(1.0, q / 0.12) * np.exp(-1.6 * np.maximum(0.0, q - 0.35))
+        buf[s0:s0 + nl] += syl * a
+    return _short_room(buf, sr, rt60=0.12, wet=0.08, seed=1501)
 
 
 def _core_chicken_transform(sr=44100):
