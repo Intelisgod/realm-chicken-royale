@@ -1,0 +1,18 @@
+# Godot cache (regenerated on first open / --import)
+.godot/
+*.translation
+# Blender autosave backups & caches
+*.blend1
+*.blend2
+blender_source/mpfb_cache/
+# Python
+__pycache__/
+*.pyc
+# exports / OS junk
+export/
+builds/
+*.tmp
+*.r143tmp.glb
+Thumbs.db
+desktop.ini
+.DS_Store
