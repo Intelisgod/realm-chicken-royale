@@ -11,6 +11,7 @@ __pycache__/
 # exports / OS junk
 export/
 builds/
+build/
 *.tmp
 *.r143tmp.glb
 Thumbs.db

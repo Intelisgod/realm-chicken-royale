@@ -2,7 +2,13 @@
 
 Repo นี้เป็น public ใครก็โหลดได้ แต่จะส่งการแก้ไขขึ้นมาได้ต้องได้รับเชิญเป็น collaborator ก่อน
 
-## ครั้งแรก: โหลดเกม
+## แค่อยากเล่น (ง่ายสุด)
+
+ไปที่ https://github.com/Intelisgod/realm-chicken-royale/releases/latest
+โหลด `RealmChickenRoyale_Windows.zip` → แตกไฟล์ → ดับเบิลคลิก `RealmChickenRoyale.exe`
+(อย่าใช้ปุ่ม Code → Download ZIP เพราะไฟล์โมเดล/เสียงจะไม่มาด้วย เกมจึงเปิดไม่ได้)
+
+## ครั้งแรก: โหลดโปรเจกต์ไว้แก้ไข
 
 **แบบง่ายสุด (GitHub Desktop)**
 1. ติดตั้ง GitHub Desktop: https://desktop.github.com แล้ว login ด้วยบัญชี GitHub ของตัวเอง
