@@ -2588,7 +2588,7 @@ func _should_pickup_or_disenchant(p: LootPickup) -> int:
 		"potion_armor":
 			return 1 if armor_potions < 4 else 2
 		"weapon":
-			return 1 if p.rarity > weapon_rarity else 2
+			return 1 if p.get_weapon_power() > get_weapon_power() else 2
 		"ability_upgrade":
 			return 1 if p.rarity > ability_rarity else 2
 		"rune":

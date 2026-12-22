@@ -251,6 +251,7 @@ func apply_duel_round_loadout(c: Combatant, round_num: int) -> void:
 	if c.is_crouching:
 		c.set_crouching(false)
 	c._apply_class_stats()
+	c.set_weapon_class("")  # every round starts with the class's own weapon
 	c.weapon_rarity = r_idx
 	c.ability_rarity = r_idx
 	# Round 82+88: Clean equalized round reset (zero R1->R2/R3 gear/perk/sink snowball!)

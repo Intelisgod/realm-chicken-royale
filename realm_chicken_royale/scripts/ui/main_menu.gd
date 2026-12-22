@@ -5437,6 +5437,12 @@ func _try_start_hosted_lan_match(mode: String, bot_total: int, pace_override: St
 		if _status_lbl != null:
 			_status_lbl.text = GameConfig.tr_ui("lan_status_duel_need2" if NetworkManager.players.size() < 2 else "lan_status_duel_max2")
 		return false
+	var ver_warn := NetworkManager.get_version_mismatch_text()
+	if ver_warn != "":
+		AudioManager.play_sfx("ui_click", -5.0)
+		if _status_lbl != null:
+			_status_lbl.text = ver_warn
+		return false
 	var launch_key := mode if pace_override.is_empty() else ("%s:%s" % [mode, pace_override])
 	if NetworkManager.players.size() >= 2 and not NetworkManager.are_all_players_ready():
 		var now_ms := Time.get_ticks_msec()
@@ -5599,6 +5605,13 @@ func _on_lobby_updated() -> void:
 		if RealmModifierService.is_custom(room_mod_id):
 			var is_en_lb := (GameConfig.ui_language == "en")
 			roster_txt += "\n✨ %s: %s — %s" % [GameConfig.tr_keyed("Room Rules", "กฎห้อง"), RealmModifierService.get_localized_name(room_mod_id, is_en_lb), RealmModifierService.get_localized_desc(room_mod_id, is_en_lb)]
+	var ver_warn := NetworkManager.get_version_mismatch_text()
+	if ver_warn != "":
+		roster_txt = "%s\n%s" % [ver_warn, roster_txt]
+		if _status_lbl != null:
+			_status_lbl.text = ver_warn
+	elif _status_lbl != null and _status_lbl.text.begins_with("⚠️"):
+		_status_lbl.text = ""  # the mismatched player left or updated
 	_lobby_lbl.text = roster_txt
 	if NetworkManager.is_remote_lan_client():
 		_refresh_realm_modifier_ui()

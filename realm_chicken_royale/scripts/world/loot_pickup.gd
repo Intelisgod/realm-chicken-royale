@@ -6,6 +6,8 @@ var kind: String = "weapon" # "weapon", "potion_hp", "potion_armor", "shards", "
 var class_id: String = "warrior"
 var rarity: int = 0
 var amount: int = 25
+## A weapon pickup with this amount is Starforged. Carried in `amount` so the spawn RPC stays unchanged.
+const STARFORGED_AMOUNT := 777
 var picked_up: bool = false
 
 var _visual_root: Node3D
@@ -216,12 +218,21 @@ func _process(delta: float) -> void:
 	_visual_root.position.y = sin(_bob_phase) * 0.12
 
 
+func is_starforged_weapon() -> bool:
+	return kind == "weapon" and rarity >= 3 and amount == STARFORGED_AMOUNT
+
+
+## Rarity, with Starforged one step above Legendary (compare with Combatant.get_weapon_power()).
+func get_weapon_power() -> int:
+	return rarity + (1 if is_starforged_weapon() else 0)
+
+
 func get_display_name() -> String:
 	match kind:
 		"weapon":
 			var r_name: String = GameConfig.RARITY_TIERS[clampi(rarity, 0, 3)]["name"]
 			var w_name: String = GameConfig.CLASSES.get(class_id, GameConfig.CLASSES["warrior"])["weapon_name"]
-			return "%s %s" % [r_name, w_name]
+			return "%s%s %s" % ["★ Starforged " if is_starforged_weapon() else "", r_name, w_name]
 		"potion_hp":
 			return "Health Potion (+450 HP)"
 		"potion_armor":

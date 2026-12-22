@@ -1394,6 +1394,26 @@ func get_weapon_def() -> Dictionary:
 	return GameConfig.CLASSES.get(get_weapon_class(), GameConfig.CLASSES["warrior"])
 
 
+func get_weapon_power() -> int:
+	return weapon_rarity + (1 if starforged_weapon and weapon_rarity >= 3 else 0)
+
+
+## `amount` for a pickup made from the held weapon: Starforged belongs to the weapon, so it drops with it.
+func get_weapon_drop_amount() -> int:
+	return LootPickup.STARFORGED_AMOUNT if starforged_weapon and weapon_rarity >= 3 else 0
+
+
+## Takes a ground weapon in hand: type, rarity and Starforged all come from the pickup.
+func equip_weapon_pickup_authority(p: LootPickup) -> void:
+	var prev_sf := starforged_weapon
+	weapon_rarity = p.rarity
+	starforged_weapon = p.is_starforged_weapon()
+	set_weapon_class(p.class_id)
+	if prev_sf != starforged_weapon:
+		_refresh_starforged_weapon_aura()
+		_sync_r60_buffs_to_clients()
+
+
 ## Swaps the held weapon type (authority + clients via inventory sync) and refits the hand model.
 func set_weapon_class(new_wc: String) -> void:
 	var clean := "" if new_wc == class_id else new_wc

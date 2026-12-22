@@ -2433,7 +2433,7 @@ func try_claim_spirit_express_ticket(c: Combatant) -> bool:
 	c.sync_inventory_now()
 	var tpos := world_builder.spirit_express_train_node.global_position
 	# Drop 1 Epic/Legendary Express Cargo Orb right beside the station boarding platform!
-	_spawn_pickup_authority(tpos + Vector3(3.6, 0.35, -2.4), "weapon", c.class_id, 2, 1)
+	_spawn_pickup_authority(tpos + Vector3(3.6, 0.35, -2.4), "weapon", c.get_weapon_class(), 2, 1)
 	spawn_aoe_ring(c.global_position + Vector3(0.0, 0.32, 0.0), Color(1.0, 0.88, 0.36), 6.8)
 	_vfx_spawn_petal_motes(c.global_position + Vector3(0.0, 1.8, 0.0), Color(1.0, 0.92, 0.48), 18, 3.2, 2.0, 1.2)
 	AudioManager.play_sfx_3d("spirit_ticket_claim", tpos + Vector3(0.0, 2.0, 0.0), -1.5)
@@ -2512,7 +2512,7 @@ func try_claim_tidal_treasure(c: Combatant) -> bool:
 	c.add_overcharge(35.0, "tidal_treasure")
 	c.sync_inventory_now()
 	var drop_rarity := 3 if tidal_treasures_claimed >= 2 else 2
-	_spawn_pickup_authority(cpos + Vector3(2.8, 0.45, -2.2), "weapon", c.class_id, drop_rarity, 1)
+	_spawn_pickup_authority(cpos + Vector3(2.8, 0.45, -2.2), "weapon", c.get_weapon_class(), drop_rarity, 1)
 	spawn_aoe_ring(c.global_position + Vector3(0.0, 0.32, 0.0), Color(0.30, 0.96, 1.0), 7.2)
 	_vfx_spawn_petal_motes(c.global_position + Vector3(0.0, 1.8, 0.0), Color(1.0, 0.86, 0.40), 20, 3.4, 2.2, 1.2)
 	AudioManager.play_sfx_3d("tidal_treasure_open", cpos + Vector3(0.0, 1.6, 0.0), -1.5)
@@ -5557,7 +5557,7 @@ func on_combatant_eliminated(victim: Combatant, killer_id: int) -> void:
 	# Drop Chicken Trophy + Weapon + Shards
 	var pos := victim.global_position
 	_spawn_pickup_authority(pos + Vector3(0.8, 0, 0.4), "chicken_trophy", victim.class_id, 3, 50)
-	_spawn_pickup_authority(pos + Vector3(-0.8, 0, 0.4), "weapon", victim.get_weapon_class(), maxi(1, victim.weapon_rarity), 0)
+	_spawn_pickup_authority(pos + Vector3(-0.8, 0, 0.4), "weapon", victim.get_weapon_class(), maxi(1, victim.weapon_rarity), victim.get_weapon_drop_amount())
 	_spawn_pickup_authority(pos + Vector3(0.0, 0, -0.9), "potion_armor", victim.class_id, 1, 1)
 
 	var kname: String = killer.display_name if killer != null else WorldBoss.resolve_killer_display_name(killer_id, dynamic_phase3_boss)
@@ -5652,7 +5652,7 @@ func on_world_boss_defeated(boss: WorldBoss, killer_id: int) -> void:
 			GameConfig.call("record_boss_defeat", boss.boss_variant)
 
 	var rune_keys := GameConfig.RUNES.keys()
-	_spawn_pickup_authority(bpos + Vector3(1.8, 0.0, 0.8), "weapon", kcls, 3, 0)
+	_spawn_pickup_authority(bpos + Vector3(1.8, 0.0, 0.8), "weapon", killer.get_weapon_class() if is_instance_valid(killer) else kcls, 3, 0)
 	_spawn_pickup_authority(bpos + Vector3(-1.8, 0.0, 0.8), "ability_upgrade", kcls, 3, 1)
 	_spawn_pickup_authority(bpos + Vector3(0.0, 0.0, 2.2), "shards", kcls, 3, ground_boss_shards)
 	_spawn_pickup_authority(bpos + Vector3(0.0, 0.0, -2.2), "rune", String(rune_keys[randi() % rune_keys.size()]), 3, 1)
@@ -6148,7 +6148,7 @@ func is_pickup_auto_eligible(actor: Combatant, p: LootPickup) -> bool:
 		"potion_armor":
 			return actor.armor_potions < 5
 		"weapon":
-			return p.class_id == actor.get_weapon_class() and p.rarity > actor.weapon_rarity
+			return p.class_id == actor.get_weapon_class() and p.get_weapon_power() > actor.get_weapon_power()
 		"ability_upgrade":
 			return p.rarity > actor.ability_rarity
 		_:
@@ -6212,7 +6212,7 @@ func try_auto_pickup_for(actor: Combatant) -> int:
 	)
 	var picked_cnt: int = 0
 	var is_remote_client: bool = NetworkManager.is_networked and not multiplayer.is_server()
-	var best_pending_w: int = actor.weapon_rarity
+	var best_pending_w: int = actor.get_weapon_power()
 	var best_pending_a: int = actor.ability_rarity
 	for cand in candidates:
 		var p: LootPickup = cand["pickup"] as LootPickup
@@ -6222,9 +6222,9 @@ func try_auto_pickup_for(actor: Combatant) -> int:
 			continue
 		if is_remote_client:
 			if p.kind == "weapon":
-				if p.rarity <= best_pending_w:
+				if p.get_weapon_power() <= best_pending_w:
 					continue
-				best_pending_w = p.rarity
+				best_pending_w = p.get_weapon_power()
 			elif p.kind == "ability_upgrade":
 				if p.rarity <= best_pending_a:
 					continue
@@ -6246,7 +6246,7 @@ func is_pickup_safe_to_disenchant(actor: Combatant, p: LootPickup) -> bool:
 		return false
 	match p.kind:
 		"weapon":
-			return (p.class_id != actor.class_id) or (p.rarity <= actor.weapon_rarity)
+			return p.get_weapon_power() <= actor.get_weapon_power()  # any class can hold any type, so only weaker/equal is junk
 		"ability_upgrade":
 			return p.rarity <= actor.ability_rarity
 		"potion_hp":
@@ -7266,7 +7266,7 @@ func handle_peer_disconnected_authority(peer_id: int) -> bool:
 	var dc_gear: Dictionary = {}
 	if is_instance_valid(dc):
 		dc_gear = {
-			"weapon_rarity": dc.weapon_rarity, "ability_rarity": dc.ability_rarity,
+			"weapon_class": dc.get_weapon_class(), "weapon_rarity": dc.weapon_rarity, "ability_rarity": dc.ability_rarity,
 			"shards": dc.shards, "hp_potions": dc.hp_potions, "armor_potions": dc.armor_potions,
 			"rune_id": dc.rune_id, "active_scroll_id": dc.active_scroll_id, "starforged_weapon": dc.starforged_weapon
 		}
@@ -7314,6 +7314,7 @@ func _spawn_duo_replacement_bot_local(rep_id: int, peer_id: int, dc_team: int, d
 	pbot.position = sp_pos
 	add_child(pbot)
 	if not dc_gear.is_empty():
+		pbot.set_weapon_class(String(dc_gear.get("weapon_class", "")))
 		pbot.weapon_rarity = int(dc_gear.get("weapon_rarity", pbot.weapon_rarity))
 		pbot.ability_rarity = int(dc_gear.get("ability_rarity", pbot.ability_rarity))
 		pbot.shards = int(dc_gear.get("shards", pbot.shards))
@@ -8043,7 +8044,7 @@ func complete_vault_unlock_authority(ev: RealmEventNode) -> void:
 	var vault_rune_keys := GameConfig.RUNES.keys()
 	var vault_rune_id: String = String(vault_rune_keys[randi() % vault_rune_keys.size()]) if not vault_rune_keys.is_empty() else "phoenix_feather"
 	var drop_specs := [
-		["weapon", actor.class_id if is_instance_valid(actor) else "warrior", 3, 1],
+		["weapon", actor.get_weapon_class() if is_instance_valid(actor) else "warrior", 3, 1],
 		["ability_upgrade", actor.class_id if is_instance_valid(actor) else "warrior", 3, 1],
 		["rune", vault_rune_id, 3, 1],
 		["shards", "", 3, 75],
@@ -8826,7 +8827,7 @@ func try_open_airship_crate(actor_id: int, crate_id: int) -> bool:
 		actor.sync_inventory_now()
 		if local_player != null and actor.entity_id == local_player.entity_id and hud != null and hud.has_method("push_combat_popup"):
 			hud.call("push_combat_popup", GameConfig.tr_keyed("🚢 Airship Supply Crate Opened! +%d Shards • +2 Pots • %s Weapon!", "🚢 เปิดกล่องเสบียงเรือเหาะ! +%d Shards • +2 ยา • อาวุธ %s!") % [gained_s, "Mythic" if weapon_rar == 3 else "Epic"], Color(1.0, 0.90, 0.36))
-	_spawn_pickup_authority(base + Vector3(1.3, 0.0, 0.6), "weapon", actor_class, weapon_rar, 0)
+	_spawn_pickup_authority(base + Vector3(1.3, 0.0, 0.6), "weapon", actor.get_weapon_class() if is_instance_valid(actor) else actor_class, weapon_rar, 0)
 	_spawn_pickup_authority(base + Vector3(-1.3, 0.0, 0.6), "ability_upgrade", actor_class, weapon_rar, 1)
 	# Round 57: Opening an Airship Parachute Crate always drops a Golden Vault Key!
 	spawn_vault_key_pickup(base + Vector3(0.0, 0.2, -1.6))
@@ -9909,7 +9910,7 @@ func _unlock_spirit_vault_authority(actor: Combatant, vault_idx: int) -> bool:
 		var gained_s: int = actor.add_shards(180)
 		actor.add_overcharge(35.0, "spirit_vault")
 		actor.sync_inventory_now()
-		_spawn_pickup_authority(v_in, "weapon", actor.class_id, 3, 0)
+		_spawn_pickup_authority(v_in, "weapon", actor.get_weapon_class(), 3, 0)
 		_spawn_pickup_authority(v_in - right_ax * 0.95, "potion_hp", actor.class_id, 2, 1)
 		_spawn_pickup_authority(v_in + right_ax * 0.95, "potion_armor", actor.class_id, 2, 1)
 		if local_player != null and actor.entity_id == local_player.entity_id and hud != null and hud.has_method("push_combat_popup"):
@@ -10137,7 +10138,7 @@ func complete_fishing_catch(actor: Combatant, spot_idx: int, forced_roll: float 
 		catch_id = "sunken_relic_crate"
 		catch_name = "หีบอาวุธตำนานจมทะเล (Sunken Relic Crate)"
 		var drop_p: Vector3 = pier_pos + Vector3(0.0, 0.35, 0.0)
-		_spawn_pickup_authority(drop_p, "weapon", actor.class_id, 3, 0, true)
+		_spawn_pickup_authority(drop_p, "weapon", actor.get_weapon_class(), 3, 0, true)
 		catch_detail = "อาวุธระดับตำนานตกบนท่าไม้!"
 	else:
 		catch_id = "star_shell_key"
@@ -10603,7 +10604,7 @@ func _defeat_soot_goblin_authority(attacker: Combatant) -> void:
 		attacker.emit_signal("stats_changed", attacker)
 
 	# Drop 1 Legendary/Mythic Weapon Pickup + 1 HP Potion + 1 Armor Potion at pop location!
-	_spawn_pickup_authority(pop_pos + Vector3(1.15, 0.0, 0.45), "weapon", atk_cls, 3, 0)
+	_spawn_pickup_authority(pop_pos + Vector3(1.15, 0.0, 0.45), "weapon", attacker.get_weapon_class() if is_instance_valid(attacker) else atk_cls, 3, 0)
 	_spawn_pickup_authority(pop_pos + Vector3(-1.05, 0.0, 0.55), "potion_hp", atk_cls, 2, 1)
 	_spawn_pickup_authority(pop_pos + Vector3(0.0, 0.0, -1.15), "potion_armor", atk_cls, 2, 1)
 
@@ -11247,7 +11248,7 @@ func try_harvest_starfall_crystal(actor: Combatant, crystal_id: int = -1) -> Dic
 	actor.armor_potions = mini(5, actor.armor_potions + 1)
 	var spawned_weapon_drop: bool = false
 	if is_gold:
-		_spawn_pickup_authority(cpos + Vector3(1.1, 0.0, 0.55), "weapon", actor.class_id, 3, 0)
+		_spawn_pickup_authority(cpos + Vector3(1.1, 0.0, 0.55), "weapon", actor.get_weapon_class(), 3, 0)
 		actor.vault_keys += 1
 		spawned_weapon_drop = true
 	actor.sync_inventory_now()
@@ -12082,7 +12083,7 @@ func try_make_wishing_well_wish(actor: Combatant, well_id: String = "", force_ti
 			fortune_title = "🌟 มหาโชค (Great Fortune)"
 			var to_act: Vector3 = Vector3(actor.global_position.x - well_pos.x, 0.0, actor.global_position.z - well_pos.z)
 			var out_dir: Vector3 = to_act.normalized() if to_act.length_squared() > 0.04 else Vector3.BACK
-			_spawn_pickup_authority(well_pos + out_dir * 2.1, "weapon", actor.class_id, 3, 0)
+			_spawn_pickup_authority(well_pos + out_dir * 2.1, "weapon", actor.get_weapon_class(), 3, 0)
 			actor.vault_keys += 1
 		1:
 			fortune_id = "guardian_fortune"

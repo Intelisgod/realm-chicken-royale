@@ -9,7 +9,7 @@ class_name SelfUpdater
 ## RealmChickenRoyale_Windows.zip and RealmChickenRoyale.pck to a release tagged "v<BUILD_VERSION>".
 ## If a release needs a new exe too, put "[exe-update]" in its notes: the button then opens the download page.
 
-const BUILD_VERSION := "2026.12.21e"
+const BUILD_VERSION := "2026.12.22"
 const REPO := "Intelisgod/realm-chicken-royale"
 const API_LATEST := "https://api.github.com/repos/%s/releases/latest" % REPO
 const RELEASES_PAGE := "https://github.com/%s/releases/latest" % REPO
@@ -247,19 +247,29 @@ $log = Join-Path $GameDir '_rcr_update.log'
 try {
 	try { Wait-Process -Id $GamePid -Timeout 60 -ErrorAction SilentlyContinue } catch {}
 	Start-Sleep -Milliseconds 400
-	if (-not (Test-Path $new)) { throw 'download missing' }
-	for ($i = 0; $i -lt 20; $i++) {
+	if (-not (Test-Path -LiteralPath $new)) { throw 'download missing' }
+	# The backup is only deleted while the live pck still exists, and a failed swap puts it back before retrying:
+	# an antivirus holding the fresh download must never leave the folder without a playable pck.
+	$done = $false
+	for ($i = 0; -not $done; $i++) {
 		try {
-			if (Test-Path $old) { Remove-Item $old -Force }
-			if (Test-Path $pck) { Move-Item $pck $old -Force }
-			Move-Item $new $pck -Force
-			break
-		} catch { Start-Sleep -Milliseconds 500; if ($i -eq 19) { throw } }
+			if (Test-Path -LiteralPath $pck) {
+				if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
+				Move-Item -LiteralPath $pck -Destination $old -Force
+			}
+			Move-Item -LiteralPath $new -Destination $pck -Force
+			$done = $true
+		} catch {
+			$err = $_
+			if ((-not (Test-Path -LiteralPath $pck)) -and (Test-Path -LiteralPath $old)) { Move-Item -LiteralPath $old -Destination $pck -Force -ErrorAction SilentlyContinue }
+			if ($i -ge 59) { throw $err }
+			Start-Sleep -Milliseconds 500
+		}
 	}
-	"$(Get-Date -Format s) updated OK" | Out-File $log -Append -Encoding utf8
+	"$(Get-Date -Format s) updated OK" | Out-File -LiteralPath $log -Append -Encoding utf8
 } catch {
-	if ((-not (Test-Path $pck)) -and (Test-Path $old)) { Move-Item $old $pck -Force }
-	"$(Get-Date -Format s) update FAILED: $_" | Out-File $log -Append -Encoding utf8
+	if ((-not (Test-Path -LiteralPath $pck)) -and (Test-Path -LiteralPath $old)) { Move-Item -LiteralPath $old -Destination $pck -Force }
+	"$(Get-Date -Format s) update FAILED: $_" | Out-File -LiteralPath $log -Append -Encoding utf8
 }
 if (-not $NoRelaunch) { Start-Process -FilePath (Join-Path $GameDir $ExeName) -WorkingDirectory $GameDir }
 """

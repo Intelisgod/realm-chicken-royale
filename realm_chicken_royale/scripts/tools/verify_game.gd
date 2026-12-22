@@ -13216,9 +13216,10 @@ func _run_tests() -> void:
 		and toast_box67 != null and toast_box67.get_child_count() >= 1 and toast_box67.get_child_count() <= 3
 	)
 
-	# Area Disenchant: 6 safe-to-salvage within 5.2m (4 remaining: p_arm_full, p_wpn_eq, p_wpn_off, p_ab_eq + 2 extra) + protected items (p_rune_blk, p_shards_far, trophy, needed hp potion, hunter r3 weapon, ability r3)
+	# Area Disenchant: 6 safe-to-salvage within 5.2m (3 remaining: p_arm_full, p_wpn_eq, p_ab_eq + 3 extra; the farthest stays, 5-item cap) + protected items (p_wpn_off: a Legendary of another type is a swap upgrade, p_rune_blk, p_shards_far, trophy, needed hp potion, hunter r3 weapon, ability r3)
 	var p_salv_extra1: LootPickup = spawn_test_p67.call(Vector3(2.2, 0.0, 1.0), "weapon", "mage", 2, 1)
 	var p_salv_extra2: LootPickup = spawn_test_p67.call(Vector3(-2.4, 0.0, 1.0), "weapon", "assassin", 1, 1)
+	var p_salv_extra3: LootPickup = spawn_test_p67.call(Vector3(-2.6, 0.0, -1.2), "weapon", "warrior", 0, 1)
 	var p_prot_trophy: LootPickup = spawn_test_p67.call(Vector3(0.8, 0.0, 2.0), "chicken_trophy", "", 0, 50)
 	var p_prot_hp: LootPickup = spawn_test_p67.call(Vector3(-0.8, 0.0, 2.0), "potion_hp", "", 1, 1)
 	var p_prot_wpn: LootPickup = spawn_test_p67.call(Vector3(0.5, 0.0, -2.0), "weapon", "hunter", 3, 1)
@@ -13251,13 +13252,14 @@ func _run_tests() -> void:
 		and is_instance_valid(p_prot_hp) and not p_prot_hp.picked_up
 		and is_instance_valid(p_prot_wpn) and not p_prot_wpn.picked_up
 		and is_instance_valid(p_prot_ab) and not p_prot_ab.picked_up
-		and (is_instance_valid(p_salv_extra2) and not p_salv_extra2.picked_up)
+		and (is_instance_valid(p_salv_extra3) and not p_salv_extra3.picked_up)
+		and is_instance_valid(p_wpn_off) and not p_wpn_off.picked_up
 		and de_vfx_ok67
 	)
 	for pid67 in test_pids67:
 		if gw.pickups.has(pid67):
 			gw._remove_pickup_local(pid67)
-	for _extra_p in [p_salv_extra1, p_salv_extra2, p_prot_trophy, p_prot_hp, p_prot_wpn, p_prot_ab]:
+	for _extra_p in [p_salv_extra1, p_salv_extra2, p_salv_extra3, p_prot_trophy, p_prot_hp, p_prot_wpn, p_prot_ab]:
 		if is_instance_valid(_extra_p) and not _extra_p.is_queued_for_deletion():
 			_extra_p.queue_free()
 	if toast_box67 != null:
@@ -18575,6 +18577,7 @@ func _run_tests() -> void:
 	await _run_r138_tests(tree, gw_cozy)
 	await _run_r139_tests(tree, gw_cozy)
 	await _run_r144_tests(tree, gw_cozy)
+	await _run_r145_tests(tree, gw_cozy)
 
 	# R69-2, R69-3 (Live TOD) & R69-5 (PracticeSandboxPanel + Zero HUD Overlap at 720p & 1080p) inside live Explore gw_cozy!
 	var sv_cozy_tod69: String = GameConfig.time_of_day
@@ -20325,7 +20328,7 @@ func _run_tests() -> void:
 		gw_duo._remove_pickup_local(sh_pid68)
 	# Also verify area-disenchant shard sweep within 5.2m when safe-to-salvage drop is nearby!
 	var salv_cls68: String = "mage" if dpartner.class_id != "mage" else "warrior"
-	gw_duo._spawn_pickup_authority(dpartner.global_position + Vector3(2.4, 0.0, 0.0), "weapon", salv_cls68, 2, 1, true)
+	gw_duo._spawn_pickup_authority(dpartner.global_position + Vector3(2.4, 0.0, 0.0), "weapon", salv_cls68, 0, 1, true)  # weaker than the bot's own: stronger ones are kept as swaps
 	var salv_pid68: int = gw_duo._next_pickup_id - 1
 	dpartner._evaluate_decision()
 	var farm_sweep_ok68: bool = (dpartner.ai_state == "farm_revive_shards" and dpartner.shards > 15)
@@ -30032,6 +30035,94 @@ func _run_r144_tests(tree: SceneTree, gw_cozy: Node) -> void:
 	lp.kill_streak = sv_streak
 	lp._refresh_champion_streak_aura()
 	_assert(halo_ok144, "R144-7 Champion halo above the head (y=%.2f) and small (r=%.2f)" % [aura144.position.y if aura144 != null else 0.0, (ring144.mesh as TorusMesh).outer_radius if ring144 != null else 0.0])
+
+
+func _run_r145_tests(tree: SceneTree, gw_cozy: Node) -> void:
+	var lp: Combatant = gw_cozy.local_player as Combatant
+	var sv := [lp.weapon_class, lp.weapon_rarity, lp.starforged_weapon, lp.life_state, lp.shards, lp.class_id]
+	lp.life_state = Combatant.LifeState.HUMAN
+	var own: String = lp.class_id
+	var other: String = "hunter" if own != "hunter" else "mage"
+	var made: Array[int] = []
+	var mk := func(t: String, r: int, amt: int = 0) -> LootPickup:
+		var p: LootPickup = gw_cozy._spawn_pickup_authority(lp.global_position + Vector3(1.0, 0.0, 0.0), "weapon", t, r, amt)
+		made.append(p.pickup_id)
+		return p
+	# R145-1: disenchant sweep never eats a better weapon, whatever its type
+	lp.set_weapon_class(other)
+	lp.weapon_rarity = 0
+	lp.starforged_weapon = false
+	var keep_same: bool = not gw_cozy.is_pickup_safe_to_disenchant(lp, mk.call(other, 3))
+	var keep_type: bool = not gw_cozy.is_pickup_safe_to_disenchant(lp, mk.call(own, 3))
+	lp.weapon_rarity = 2
+	var junk_ok: bool = gw_cozy.is_pickup_safe_to_disenchant(lp, mk.call(own, 1)) and gw_cozy.is_pickup_safe_to_disenchant(lp, mk.call(other, 2))
+	_assert(keep_same and keep_type and junk_ok, "R145-1 Area disenchant keeps better weapons of the held type=%s and other types=%s, still sweeps weaker/equal=%s" % [str(keep_same), str(keep_type), str(junk_ok)])
+	# R145-2: Starforged belongs to the weapon: it drops with it and comes back with it
+	lp.set_weapon_class("")
+	lp.weapon_rarity = 3
+	lp.starforged_weapon = true
+	var bow: LootPickup = mk.call(other, 0)
+	gw_cozy._cfs().handle_pickup_authority(lp.entity_id, bow.pickup_id, false)
+	var lost_sf: bool = lp.get_weapon_class() == other and lp.weapon_rarity == 0 and not lp.starforged_weapon
+	var axe: LootPickup = null
+	for q in gw_cozy.pickups.values():
+		if is_instance_valid(q) and not q.picked_up and q.kind == "weapon" and q.class_id == own and int(q.get_meta("drop_owner_id", -1)) == lp.entity_id and q.is_starforged_weapon():
+			axe = q
+	var back_sf := false
+	if axe != null:
+		made.append(axe.pickup_id)
+		gw_cozy._cfs().handle_pickup_authority(lp.entity_id, axe.pickup_id, false)
+		back_sf = lp.get_weapon_class() == own and lp.weapon_rarity == 3 and lp.starforged_weapon
+	lp.starforged_weapon = false
+	var sf_up: LootPickup = mk.call(own, 3, LootPickup.STARFORGED_AMOUNT)
+	var sf_better: bool = gw_cozy.is_pickup_auto_eligible(lp, sf_up) and not gw_cozy.is_pickup_safe_to_disenchant(lp, sf_up)
+	_assert(lost_sf and axe != null and back_sf and sf_better, "R145-2 Starforged stays on the weapon: swapped-in Common is plain=%s, dropped one is Starforged=%s, picking it up restores it=%s, beats a plain Legendary=%s" % [str(lost_sf), str(axe != null), str(back_sf), str(sf_better)])
+	# R145-3: forge + reward drops give the held type; duel rounds restore the class weapon
+	lp.set_weapon_class(other)
+	var before_ids: Array = gw_cozy.pickups.keys()
+	gw_cozy._cfs().on_forge_craft_completed(gw_cozy.world_builder.forges[0], "weapon", lp.entity_id, lp.team_id)
+	var forged := ""
+	for pid in gw_cozy.pickups.keys():
+		if not before_ids.has(pid):
+			made.append(int(pid))
+			forged = gw_cozy.pickups[pid].class_id
+	var stale := 0
+	var re := RegEx.create_from_string("\"weapon\", (c|actor|killer|attacker|victim)\\.class_id")
+	for path in ["res://scripts/game_world.gd", "res://scripts/systems/contract_and_forge_service.gd"]:
+		stale += re.search_all(FileAccess.get_file_as_string(path)).size()
+	var duel_src := FileAccess.get_file_as_string("res://scripts/systems/duel_match_controller.gd")
+	_assert(forged == other and stale == 0 and duel_src.contains('c.set_weapon_class("")'), "R145-3 Forged weapon matches the held type (%s==%s), class-keyed weapon drops left=%d, duel round resets weapon type" % [forged, other, stale])
+	# R145-4: the bot that replaces a dropped partner holds the partner's weapon type
+	var bot: BotController = gw_cozy._spawn_duo_replacement_bot_local(955, 55, lp.team_id, "T", own, lp.global_position + Vector3(4.0, 0.0, 0.0), {"weapon_class": other, "weapon_rarity": 2})
+	var bot_ok: bool = bot.get_weapon_class() == other and bot.class_id == own and bot.weapon_rarity == 2
+	gw_cozy.combatants.erase(955)
+	bot.queue_free()
+	_assert(bot_ok, "R145-4 Duo replacement bot keeps the leaver's weapon type and rarity=%s" % str(bot_ok))
+	# R145-5: LAN version check (real two-process run: tools/test_lan_version.gd)
+	var sv_net := [NetworkManager.is_networked, NetworkManager.players]
+	NetworkManager.is_networked = true
+	NetworkManager.players = {1: {"name": "H", "ver": NetworkManager.local_version}, 2: {"name": "P", "ver": NetworkManager.local_version}, 3: {"name": "joining"}}
+	var same_ok: bool = NetworkManager.get_version_mismatches().is_empty()
+	NetworkManager.players[2]["ver"] = ""
+	var old_ok: bool = NetworkManager.get_version_mismatches().size() == 1 and NetworkManager.get_version_mismatch_text().contains("P:")
+	NetworkManager.is_networked = sv_net[0]
+	NetworkManager.players = sv_net[1]
+	_assert(same_ok and old_ok, "R145-5 LAN version check: same build passes=%s, older build is named=%s" % [str(same_ok), str(old_ok)])
+	# R145-6: updater helper restores the pck before retrying and never deletes the only copy
+	var h := SelfUpdater.helper_script()
+	var i_guard := h.find("if (Test-Path -LiteralPath $pck) {")
+	var i_del := h.find("Remove-Item -LiteralPath $old")
+	_assert(i_guard >= 0 and i_del > i_guard and h.count("Remove-Item") == 1 and h.count("Move-Item -LiteralPath $old -Destination $pck") == 2, "R145-6 Updater helper deletes the backup only while the live pck exists and rolls back on failure")
+	for pid in made:
+		if gw_cozy.pickups.has(pid):
+			gw_cozy._cfs().remove_pickup_local(pid)
+	lp.starforged_weapon = sv[2]
+	lp.weapon_rarity = sv[1]
+	lp.set_weapon_class(sv[0])
+	lp.shards = sv[4]
+	lp.life_state = sv[3]
+	lp._refresh_weapon_glow()
+	await tree.process_frame
 
 
 func _run_smoke_tests() -> void:

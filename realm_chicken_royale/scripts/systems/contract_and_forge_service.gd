@@ -75,7 +75,7 @@ func complete_secret_relic_unlock_authority(ch: LootChest) -> void:
 	var actor_class: String = actor.class_id if is_instance_valid(actor) else String(world.CLASS_KEYS[randi() % world.CLASS_KEYS.size()])
 	var base: Vector3 = ch.global_position
 	var rune_keys: Array = GameConfig.RUNES.keys()
-	spawn_pickup_authority(base + Vector3(1.6, 0, 0.6), "weapon", actor_class, 2, 0)
+	spawn_pickup_authority(base + Vector3(1.6, 0, 0.6), "weapon", actor.get_weapon_class() if is_instance_valid(actor) else actor_class, 2, 0)
 	spawn_pickup_authority(base + Vector3(-1.6, 0, 0.6), "ability_upgrade", actor_class, 2, 1)
 	spawn_pickup_authority(base + Vector3(0.9, 0, -1.5), "potion_hp", actor_class, 2, 1)
 	spawn_pickup_authority(base + Vector3(-0.9, 0, -1.5), "potion_armor", actor_class, 2, 1)
@@ -196,15 +196,14 @@ func handle_pickup_authority(actor_id: int, pid: int, disenchant: bool) -> void:
 			"weapon":
 				if p.class_id != actor.get_weapon_class() and GameConfig.CLASSES.has(p.class_id):
 					# Weapon swap (any class, any weapon type): drop the held weapon where the new one lay.
-					var old_p: LootPickup = world._spawn_pickup_authority(p.global_position, "weapon", actor.get_weapon_class(), actor.weapon_rarity, 0)
+					var old_p: LootPickup = world._spawn_pickup_authority(p.global_position, "weapon", actor.get_weapon_class(), actor.weapon_rarity, actor.get_weapon_drop_amount())
 					if is_instance_valid(old_p):
 						old_p.set_meta("drop_owner_id", actor_id)
 						old_p.set_meta("drop_owner_grace_until_ms", Time.get_ticks_msec() + 2500)
-					actor.weapon_rarity = p.rarity
-					actor.set_weapon_class(p.class_id)
+					actor.equip_weapon_pickup_authority(p)
 					actor.fire_cd = maxf(actor.fire_cd, 0.25)
-				elif p.rarity > actor.weapon_rarity:
-					actor.weapon_rarity = p.rarity
+				elif p.get_weapon_power() > actor.get_weapon_power():
+					actor.equip_weapon_pickup_authority(p)
 				else:
 					actor.add_shards(25)
 			"ability_upgrade":
@@ -460,7 +459,7 @@ func on_forge_craft_completed(forge: ForgeStation, craft_type: String, owner_id:
 
 	match craft_type:
 		"weapon":
-			spawn_pickup_authority(drop_pos, "weapon", cls, 3, 0)
+			spawn_pickup_authority(drop_pos, "weapon", actor.get_weapon_class() if is_instance_valid(actor) else cls, 3, 0)
 		"ability":
 			spawn_pickup_authority(drop_pos, "ability_upgrade", cls, 3, 1)
 		"potions":
@@ -1111,6 +1110,7 @@ func open_chest_authority(actor_id: int, chest_id: int) -> void:
 		actor.add_overcharge(18.0, "chest")
 		notify_actor_onboarding(world, actor, "loot")
 	var actor_class: String = actor.class_id if actor != null else String(world.CLASS_KEYS[randi() % world.CLASS_KEYS.size()])
+	var weapon_type: String = actor.get_weapon_class() if is_instance_valid(actor) else actor_class
 	var base: Vector3 = ch.global_position
 	var in_hot_zone: bool = bool(world.is_pos_in_hot_zone(base))
 	var hz_shard_mult: float = float(world.get_chest_shard_mult_at(base))
@@ -1119,7 +1119,7 @@ func open_chest_authority(actor_id: int, chest_id: int) -> void:
 	if ch.is_supply_drop or ch.has_meta("laputa_sky_chest"):
 		var is_laputa_relic := ch.has_meta("laputa_sky_chest")
 		var sd_shards := int(round(float(65 if is_laputa_relic else 60) * hz_shard_mult))
-		spawn_pickup_authority(base + Vector3(1.6, 0, 0.6), "weapon", actor_class, 3, 0)
+		spawn_pickup_authority(base + Vector3(1.6, 0, 0.6), "weapon", weapon_type, 3, 0)
 		spawn_pickup_authority(base + Vector3(-1.6, 0, 0.6), "ability_upgrade", actor_class, 3, 1)
 		spawn_pickup_authority(base + Vector3(0.8, 0, -1.5), "potion_hp", actor_class, 2, 2)
 		spawn_pickup_authority(base + Vector3(-0.8, 0, -1.5), "potion_armor", actor_class, 2, 2)
@@ -1155,7 +1155,7 @@ func open_chest_authority(actor_id: int, chest_id: int) -> void:
 		rar = 3 if randf() < gold_mythic_odds else 2
 	else:
 		rar = 1 if randf() < silver_rare_odds else 0
-	var w_class: String = actor_class if randf() < (0.85 if is_upper_floor_chest else 0.72) else String(world.CLASS_KEYS[randi() % world.CLASS_KEYS.size()])
+	var w_class: String = weapon_type if randf() < (0.85 if is_upper_floor_chest else 0.72) else String(world.CLASS_KEYS[randi() % world.CLASS_KEYS.size()])
 
 	spawn_pickup_authority(base + Vector3(1.5, 0, 0.8), "weapon", w_class, rar, 0)
 	spawn_pickup_authority(base + Vector3(-1.4, 0, 0.9), "potion_armor" if (is_upper_floor_chest or randf() < 0.55) else "potion_hp", actor_class, 2 if is_upper_floor_chest else 1, 1)

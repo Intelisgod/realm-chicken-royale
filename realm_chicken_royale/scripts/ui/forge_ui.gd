@@ -1165,7 +1165,7 @@ func _refresh() -> void:
 			rim_sb.set_border_width_all(3 if is_rec else 2)
 			var sf_mat: ShaderMaterial = centry.get("bg_mat", null) as ShaderMaterial
 			if centry.has("icon_tex") and centry["icon_tex"] != null:
-				(centry["icon_tex"] as TextureRect).texture = _load_icon("weapon_%s" % _player.class_id)
+				(centry["icon_tex"] as TextureRect).texture = _load_icon("weapon_%s" % _player.get_weapon_class())
 			if is_sf_w:
 				card.modulate.a = 0.94
 				rim_sb.border_color = Color(1.0, 0.90, 0.34)

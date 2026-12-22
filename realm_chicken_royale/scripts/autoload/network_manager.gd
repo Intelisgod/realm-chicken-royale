@@ -33,6 +33,11 @@ var pending_lobby_tab: String = ""
 var last_room_preserved_notice: String = ""
 var synced_lobby_modifier: String = "classic"
 var _scene_ready_peers: Dictionary = {}
+## LAN version check. The version travels as a raw packet (client -> host) and inside the lobby dict (host -> clients),
+## not as a new RPC: adding an RPC would shift the RPC ids and break the whole autoload against older builds.
+const VERSION_PACKET_PREFIX := "RCRV1:"
+var local_version: String = SelfUpdater.BUILD_VERSION
+var _peer_versions: Dictionary = {}  # host only: peer_id -> version
 
 
 func _ready() -> void:
@@ -41,6 +46,8 @@ func _ready() -> void:
 	multiplayer.connected_to_server.connect(_on_connected_to_server)
 	multiplayer.connection_failed.connect(_on_connection_failed)
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	if multiplayer is SceneMultiplayer:
+		(multiplayer as SceneMultiplayer).peer_packet.connect(_on_peer_packet)
 
 
 func _exit_tree() -> void:
@@ -163,6 +170,7 @@ func host_game(port: int = GameConfig.DEFAULT_PORT) -> Error:
 			"mount_skin": GameConfig.selected_mount_skin,
 			"mount_hair": GameConfig.selected_mount_hair,
 			"team_id": 1,
+			"ver": local_version,
 			"ready": false
 		}
 	}
@@ -196,6 +204,7 @@ func leave_game() -> void:
 	last_rtt_ms = 0
 	_rtt_ping_accum = 0.0
 	reset_scene_ready_barrier()
+	_peer_versions.clear()
 	players.clear()
 	ready_state_changed.emit(players)
 	emit_signal("lobby_updated")
@@ -412,6 +421,9 @@ func notify_local_scene_ready() -> void:
 
 func start_hosted_match(mode: String, bot_total: int) -> void:
 	if not is_networked or not multiplayer.is_server():
+		return
+	if not get_version_mismatches().is_empty():
+		push_warning("LAN match not started: " + get_version_mismatch_text())
 		return
 	_is_in_lobby = false
 	_stop_lan_beacon()
@@ -669,8 +681,53 @@ func _on_peer_connected(id: int) -> void:
 		_broadcast_lobby()
 
 
+func _on_peer_packet(id: int, packet: PackedByteArray) -> void:
+	if not is_networked or not multiplayer.is_server() or packet.size() > 64:
+		return
+	var txt := packet.get_string_from_utf8()
+	if not txt.begins_with(VERSION_PACKET_PREFIX):
+		return
+	_peer_versions[id] = txt.trim_prefix(VERSION_PACKET_PREFIX).strip_edges().left(24)
+	if players.has(id) and players[id] is Dictionary:
+		players[id]["ver"] = _peer_versions[id]
+		_broadcast_lobby()
+
+
+## Players whose build differs from ours: [{name, ver}] ("" = a build too old to report one).
+## Host: every registered peer. Client: only the host matters.
+func get_version_mismatches() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	if not is_networked:
+		return out
+	var is_client := is_remote_lan_client()
+	for pid in players.keys():
+		if not (players[pid] is Dictionary) or (is_client and int(pid) != 1):
+			continue
+		var info: Dictionary = players[pid]
+		if not is_client and not info.has("ver"):
+			continue  # connected but not registered yet
+		var ver := String(info.get("ver", ""))
+		if ver != local_version:
+			out.append({"name": String(info.get("name", "Player %s" % str(pid))), "ver": ver})
+	return out
+
+
+func get_version_mismatch_text() -> String:
+	var bad := get_version_mismatches()
+	if bad.is_empty():
+		return ""
+	var lines: PackedStringArray = []
+	for m in bad:
+		var v := String(m["ver"])
+		lines.append("%s: %s" % [m["name"], v if v != "" else GameConfig.tr_keyed("older version", "รุ่นเก่า")])
+	return GameConfig.tr_keyed(
+		"⚠️ Game versions differ, so the match can't start. You: %s • %s. Update every machine with the button on the main menu.",
+		"⚠️ เวอร์ชันเกมไม่ตรงกัน เริ่มเกมไม่ได้ (คุณ: %s • %s) กดปุ่มอัปเดตที่หน้าเมนูให้ทุกเครื่องเป็นรุ่นเดียวกันก่อน") % [local_version, ", ".join(lines)]
+
+
 func _on_peer_disconnected(id: int) -> void:
 	players.erase(id)
+	_peer_versions.erase(id)
 	_scene_ready_peers.erase(id)
 	if multiplayer.is_server():
 		_broadcast_lobby()
@@ -678,6 +735,8 @@ func _on_peer_disconnected(id: int) -> void:
 
 func _on_connected_to_server() -> void:
 	_apply_peer_timeout(1)
+	if multiplayer is SceneMultiplayer:
+		(multiplayer as SceneMultiplayer).send_bytes((VERSION_PACKET_PREFIX + local_version).to_utf8_buffer(), 1)  # before register: same reliable channel
 	_rpc_register_player.rpc_id(1, GameConfig.player_name, GameConfig.selected_class, GameConfig.selected_gender, GameConfig.selected_outfit, GameConfig.selected_skin, GameConfig.selected_back_acc, GameConfig.selected_chicken_skin, GameConfig.selected_chicken_hat, GameConfig.selected_headgear, GameConfig.selected_mount_skin, GameConfig.selected_mount_hair, GameConfig.selected_chicken_outfit, GameConfig.selected_hero_hair, GameConfig.selected_hero_hair_color, GameConfig.selected_hero_skin_tone)
 	emit_signal("connection_succeeded")
 
@@ -736,6 +795,7 @@ func _rpc_register_player(p_name: String, class_id: String, gender: String = "fe
 		"mount_skin": mount_skin if GameConfig.MOUNT_SKINS.has(mount_skin) else "royal_chestnut",
 		"mount_hair": mount_hair,
 		"team_id": prev_team,
+		"ver": String(_peer_versions.get(sender, local_version if sender == 1 else "")),
 		"ready": bool((players.get(sender, {}) as Dictionary).get("ready", false))
 	}
 	_broadcast_lobby()

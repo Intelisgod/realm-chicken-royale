@@ -22,7 +22,7 @@ func _held(gw: Node, eid: int) -> String:
 	if c == null:
 		return "missing"
 	var wa: Node = c._human_node.find_child("WeaponAttachment", true, false) if is_instance_valid(c._human_node) else null
-	return "%s(model=%s)" % [c.get_weapon_class(), String(wa.get_meta("weapon_path", "")).get_file() if wa != null else "?"]
+	return "%s%s(model=%s)" % ["starforged " if c.starforged_weapon else "", c.get_weapon_class(), String(wa.get_meta("weapon_path", "")).get_file() if wa != null else "?"]
 
 
 func _find_pickup(gw: Node, kind_cls: String, near: Vector3) -> Node:
@@ -74,7 +74,7 @@ func _run() -> void:
 	if role == "host":
 		var partner = gw.combatants.get(other)
 		gw._spawn_pickup_authority(partner.global_position + Vector3(1.0, 0.0, 0.0), "weapon", "hunter", 2, 0)
-		gw._spawn_pickup_authority(lp.global_position + Vector3(1.0, 0.0, 0.0), "weapon", "mage", 1, 0)
+		gw._spawn_pickup_authority(lp.global_position + Vector3(1.0, 0.0, 0.0), "weapon", "mage", 3, 777)  # LootPickup.STARFORGED_AMOUNT (class names do not compile in --script): must show on both sides
 	await create_timer(1.5).timeout
 	var my_new := "mage" if role == "host" else "hunter"
 	var p: Node = _find_pickup(gw, my_new, lp.global_position)

@@ -167,7 +167,7 @@ func record_training_dummy_hit(dmg: float, is_headshot: bool = false, is_melee: 
 	if is_instance_valid(world.local_player) and ("weapon_mastery_service" in world) and world.weapon_mastery_service != null:
 		var lp_w: Combatant = world.local_player as Combatant
 		var w_myth: bool = (lp_w.weapon_rarity >= 3 or lp_w.starforged_weapon)
-		var wf_r: Dictionary = world.weapon_mastery_service.record_weapon_hit(lp_w.entity_id, lp_w.class_id, now_s, w_myth, 20.0 if not is_melee else 2.5, is_headshot)
+		var wf_r: Dictionary = world.weapon_mastery_service.record_weapon_hit(lp_w.entity_id, lp_w.get_weapon_class(), now_s, w_myth, 20.0 if not is_melee else 2.5, is_headshot)
 		if bool(wf_r.get("triggered", false)):
 			world.weapon_mastery_service.apply_weapon_flow(lp_w, wf_r, GameConfig.ui_language == "en", world.hud, world.match_timeline, world._match_elapsed)
 	return get_training_rolling_dps()
