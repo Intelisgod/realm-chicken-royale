@@ -163,6 +163,7 @@ var _channel_fill: StyleBoxFlat
 var _feed_vbox: VBoxContainer
 var _prompt_panel: PanelContainer
 var _prompt_lbl: Label
+var _prompt_cmp_lbl: Label  # weapon comparison: second line of the pickup prompt
 var _base_interaction_prompt: String = ""
 var _chicken_banner: PanelContainer
 var _chicken_lbl: Label
@@ -6602,7 +6603,12 @@ func _build_hud() -> void:
 	_prompt_lbl.add_theme_font_size_override("font_size", 15)
 	_prompt_lbl.add_theme_color_override("font_color", GhibliUI.CREAM_TEXT)
 	_apply_outline(_prompt_lbl, 3)
-	_prompt_panel.add_child(_prompt_lbl)
+	var prompt_vb := VBoxContainer.new()
+	prompt_vb.add_theme_constant_override("separation", 0)
+	_prompt_panel.add_child(prompt_vb)
+	prompt_vb.add_child(_prompt_lbl)
+	_prompt_cmp_lbl = _prompt_lbl.duplicate() as Label
+	prompt_vb.add_child(_prompt_cmp_lbl)
 
 	# 3-Card Tactical Match Perk Draft Panel (Left-Mid off center Crosshair, 720p-safe, [3]/[4]/[5] or Alt+Click!)
 	_perk_draft_panel = PanelContainer.new()
@@ -9205,9 +9211,16 @@ func _update_starfall_interact_prompt() -> void:
 	if _photo_mode_hud:
 		_prompt_panel.visible = false
 		return
+	var lines := _base_interaction_prompt.split("\n", true, 1)
+	_prompt_cmp_lbl.visible = lines.size() > 1
+	_prompt_panel.offset_top = -260.0 if lines.size() > 1 else -238.0
 	if not _base_interaction_prompt.is_empty():
 		_prompt_panel.visible = true
-		_prompt_lbl.text = _base_interaction_prompt
+		_prompt_lbl.text = lines[0]
+		if lines.size() > 1 and _prompt_cmp_lbl.text != lines[1]:
+			_prompt_cmp_lbl.text = lines[1]
+			var up := lines[1].contains("▲")
+			_prompt_cmp_lbl.add_theme_color_override("font_color", GhibliUI.HONEY_GOLD if up == lines[1].contains("▼") else (Color(0.45, 0.96, 0.68) if up else Color(1.0, 0.62, 0.56)))
 		return
 	if _world != null and is_instance_valid(_player) and _player.life_state == Combatant.LifeState.HUMAN:
 		var near_crystal: Dictionary = {}
@@ -10514,7 +10527,7 @@ func _refresh_abilities_and_banners() -> void:
 		if show_glider_ui:
 			var top_y := -176.0
 			if _prompt_panel != null and _prompt_panel.visible:
-				top_y = minf(top_y, -246.0)
+				top_y = minf(top_y, _prompt_panel.offset_top - 8.0)
 			_glider_prompt_panel.offset_top = top_y
 			_glider_prompt_panel.offset_bottom = top_y + 30.0
 	_update_vault_key_badge()

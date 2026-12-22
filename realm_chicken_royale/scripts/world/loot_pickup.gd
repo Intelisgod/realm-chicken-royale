@@ -269,7 +269,34 @@ func get_disenchant_value() -> int:
 	return int(GameConfig.RARITY_TIERS[clampi(rarity, 0, 3)]["shards"])
 
 
+## Ground weapon vs the one [param c] holds, e.g. "▲ 12% stronger than yours". The axe hits much harder up close, so a
+## comparison with an axe on one side shows melee and ranged separately. "" for anything that is not a weapon.
+func get_compare_text(c: Combatant) -> String:
+	if kind != "weapon" or c == null or not GameConfig.CLASSES.has(class_id):
+		return ""
+	var pct: Array[int] = []
+	for melee in [true, false]:
+		var mine := Combatant.weapon_dps(c.get_weapon_class(), c.weapon_rarity, c.starforged_weapon, melee)
+		pct.append(roundi((Combatant.weapon_dps(class_id, rarity, is_starforged_weapon(), melee) / mine - 1.0) * 100.0))
+	if pct[0] != pct[1]:
+		return GameConfig.tr_keyed("Melee %s  •  Ranged %s", "ประชิด %s  •  ระยะไกล %s") % [_pct_arrow(pct[0]), _pct_arrow(pct[1])]
+	if absi(pct[0]) < 3:
+		return GameConfig.tr_keyed("= About as strong as yours", "= แรงพอๆ กับที่ถืออยู่")
+	if pct[0] > 0:
+		return GameConfig.tr_keyed("▲ %d%% stronger than yours", "▲ แรงกว่าที่ถืออยู่ %d%%") % pct[0]
+	return GameConfig.tr_keyed("▼ %d%% weaker than yours", "▼ อ่อนกว่าที่ถืออยู่ %d%%") % -pct[0]
+
+
+static func _pct_arrow(v: int) -> String:
+	return "=" if absi(v) < 3 else "%s %d%%" % ["▲" if v > 0 else "▼", absi(v)]
+
+
 func get_prompt_text(viewer: Node = null) -> String:
+	var cmp := get_compare_text(viewer as Combatant)
+	return _get_action_text(viewer) + ("\n" + cmp if cmp != "" else "")  # the HUD colors the second line
+
+
+func _get_action_text(viewer: Node) -> String:
 	var dis := get_disenchant_value()
 	if kind == "weapon" and viewer != null and viewer.has_method("get_weapon_class") and String(viewer.call("get_weapon_class")) != class_id:
 		return GameConfig.tr_keyed("[{interact}] Swap to %s   |   [{disenchant}] Disenchant +%d Shards", "[{interact}] สลับเป็น %s   |   [{disenchant}] ย่อยเป็น +%d Shards") % [get_display_name(), dis]

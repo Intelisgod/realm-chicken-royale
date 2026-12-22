@@ -52,7 +52,8 @@ const MAX_CLUCKS: int = 3
 const WARRIOR_BASE_MAX_HP: float = 1750.0
 const WARRIOR_MELEE_CLEAVE_RANGE: float = 4.2
 const WARRIOR_MELEE_CLEAVE_DOT: float = 0.35
-const WARRIOR_MELEE_CLEAVE_MULT: float = 1.15
+## Any class can hold any weapon, so the axe has to win up close: 573 DPS vs 369-426 for the ranged weapons.
+const WARRIOR_MELEE_CLEAVE_MULT: float = 1.45
 const HUNTER_BASE_FIRE_COOLDOWN: float = 0.62
 const HUNTER_DODGE_SPEED_MULT: float = 1.28
 const ARCANE_SHAVE_CAP_PER_SEC: float = 0.45
@@ -1392,6 +1393,15 @@ func get_weapon_class() -> String:
 
 func get_weapon_def() -> Dictionary:
 	return GameConfig.CLASSES.get(get_weapon_class(), GameConfig.CLASSES["warrior"])
+
+
+## Body-shot damage per second of a weapon without buffs. [param melee]: within cleave reach (only the axe differs).
+static func weapon_dps(wc: String, rarity: int, starforged: bool, melee: bool) -> float:
+	var d: Dictionary = GameConfig.CLASSES.get(wc, GameConfig.CLASSES["warrior"])
+	var dps: float = float(d["damage"]) * float(GameConfig.RARITY_TIERS[clampi(rarity, 0, 3)]["mult"]) / float(d["fire_cooldown"])
+	if starforged and rarity >= 3:
+		dps *= STARFORGED_DMG_MULT / STARFORGED_FIRE_CD_MULT
+	return dps * (WARRIOR_MELEE_CLEAVE_MULT if melee and wc == "warrior" else 1.0)
 
 
 func get_weapon_power() -> int:
@@ -4856,7 +4866,8 @@ func _execute_melee_cleave_authority(origin: Vector3, fwd_dir: Vector3, cleave_d
 	var eff_cleave_dmg: float = cleave_dmg * emp_mult
 	var first_hit_pos: Vector3 = origin
 	var cdef_mc := get_weapon_def()
-	var base_w_mc: float = float(cdef_mc["damage"])
+	# cap from the cleave base, otherwise the melee bonus itself eats the room for power shots and Starforged
+	var base_w_mc: float = float(cdef_mc["damage"]) * WARRIOR_MELEE_CLEAVE_MULT
 	_pending_damage_source = String(cdef_mc.get("mythic_weapon_name", cdef_mc["weapon_name"])) if weapon_rarity >= 3 else String(cdef_mc["weapon_name"])
 	var cleave_hit_victims: Array[Combatant] = []
 	for tgt in targets:
@@ -5029,7 +5040,7 @@ func try_primary_fire(aim_target: Vector3) -> void:
 	_weapon_recoil = 1.0
 	var w_suf := _get_weapon_anim_suffix()
 
-	# Wave 2 Warrior True Melee Cleave (<= 4.2m frontal cone): instant wide golden arc slash with 1.15x DMG!
+	# Wave 2 Warrior True Melee Cleave (<= 4.2m frontal cone): instant wide golden arc slash with WARRIOR_MELEE_CLEAVE_MULT DMG!
 	if get_weapon_class() == "warrior":
 		var fwd_flat := Vector3(dir.x, 0.0, dir.z)
 		if fwd_flat.length_squared() < 0.0001:

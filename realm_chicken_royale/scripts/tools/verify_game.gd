@@ -2750,7 +2750,7 @@ func _run_tests() -> void:
 	lp.trigger_hitstop(0.04)
 	_assert(ads_spread_ok and is_equal_approx(spd_ads_w2, spd_hip_w2 * 0.82) and rec_kicked and rec_recovered and lp._hitstop_trigger_count == hs_cnt_pre + 1 and is_equal_approx(Engine.time_scale, 1.0), "Wave 2 Gunplay 2.0: ADS spread (-80% all 4 classes), ADS move speed (0.82x), recoil spring & silent-safe hitstop verified")
 
-	# W2-A2: Warrior 1750 HP, True Melee Cleave (<=4.2m, 1.15x DMG, zero projectile lag) & Pitch-Scaled Heroic Leap
+	# W2-A2: Warrior 1750 HP, True Melee Cleave (<=4.2m, WARRIOR_MELEE_CLEAVE_MULT DMG, zero projectile lag) & Pitch-Scaled Heroic Leap
 	var w_hp_ok: bool = is_equal_approx(float(GameConfig.CLASSES["warrior"]["max_hp"]), 1750.0) and is_equal_approx(Combatant.WARRIOR_BASE_MAX_HP, 1750.0)
 	lp.class_id = "warrior"
 	lp.life_state = Combatant.LifeState.HUMAN
@@ -2823,7 +2823,7 @@ func _run_tests() -> void:
 	var leap_high_vh: float = Vector2(lp.velocity.x, lp.velocity.z).length()
 	lp._leap_slam_pending = false
 	lp.velocity = Vector3.ZERO
-	_assert(w_hp_ok and cleave_ok and ranged_axe_ok and leap_high_vy > leap_flat_vy + 6.0 and leap_flat_vh > leap_high_vh + 5.0, "Wave 2 Warrior: 1750 HP, True Melee Cleave (<=4.2m, 1.15x DMG, 0 projectile lag), >4.2m axe throw & pitch-scaled Heroic Leap (vy %.1f->%.1f, vh %.1f->%.1f)" % [leap_flat_vy, leap_high_vy, leap_flat_vh, leap_high_vh])
+	_assert(w_hp_ok and cleave_ok and ranged_axe_ok and leap_high_vy > leap_flat_vy + 6.0 and leap_flat_vh > leap_high_vh + 5.0, "Wave 2 Warrior: 1750 HP, True Melee Cleave (<=4.2m, WARRIOR_MELEE_CLEAVE_MULT DMG, 0 projectile lag), >4.2m axe throw & pitch-scaled Heroic Leap (vy %.1f->%.1f, vh %.1f->%.1f)" % [leap_flat_vy, leap_high_vy, leap_flat_vh, leap_high_vh])
 
 	# W2-A3: Assassin 1.50x Headshot Mult, Hunter 0.62s CD + 1.28x Roll Speed, Mage Cancelable Soar + <=0.45s/s Arcane Shave Cap
 	lp.class_id = "assassin"
@@ -18578,6 +18578,7 @@ func _run_tests() -> void:
 	await _run_r139_tests(tree, gw_cozy)
 	await _run_r144_tests(tree, gw_cozy)
 	await _run_r145_tests(tree, gw_cozy)
+	await _run_r146_tests(tree, gw_cozy)
 
 	# R69-2, R69-3 (Live TOD) & R69-5 (PracticeSandboxPanel + Zero HUD Overlap at 720p & 1080p) inside live Explore gw_cozy!
 	var sv_cozy_tod69: String = GameConfig.time_of_day
@@ -29311,7 +29312,7 @@ func _run_r138_tests(tree: SceneTree, gw_cozy: Node) -> void:
 	var gw138_src := FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://scripts/game_world.gd"))
 	var hud_duel_ok138: bool = (
 		(not hud138_src.contains("is_aiming"))
-		and hud138_src.contains("top_y = minf(top_y, -246.0)")
+		and hud138_src.contains("top_y = minf(top_y, _prompt_panel.offset_top - 8.0)")
 		and hud138_src.contains("active_phase_event_label")
 		and gw138_src.contains('_start_next_duel_round_authority(0, "Draw")')
 		and gw138_src.contains("func _rpc_sync_weather_state(weather_id: String, tod_id: String = \"\")")
@@ -30121,6 +30122,56 @@ func _run_r145_tests(tree: SceneTree, gw_cozy: Node) -> void:
 	lp.set_weapon_class(sv[0])
 	lp.shards = sv[4]
 	lp.life_state = sv[3]
+	lp._refresh_weapon_glow()
+	await tree.process_frame
+
+
+func _run_r146_tests(tree: SceneTree, gw_cozy: Node) -> void:
+	var lp: Combatant = gw_cozy.local_player as Combatant
+	var sv := [lp.weapon_class, lp.weapon_rarity, lp.starforged_weapon]
+	# R146-1: the axe is the best weapon in reach and not the best at range
+	var axe_melee: float = Combatant.weapon_dps("warrior", 0, false, true)
+	var axe_far: float = Combatant.weapon_dps("warrior", 0, false, false)
+	var best_other := 0.0
+	for wc in ["mage", "assassin", "hunter"]:
+		best_other = maxf(best_other, Combatant.weapon_dps(wc, 0, false, true))
+	_assert(axe_melee > best_other * 1.25 and axe_melee < best_other * 1.45 and axe_far < best_other, "R146-1 Axe up close %.0f DPS beats the best ranged weapon %.0f by 25-45%%, thrown %.0f does not" % [axe_melee, best_other, axe_far])
+	# R146-2: pickup prompt compares the ground weapon with the held one
+	lp.starforged_weapon = false
+	lp.set_weapon_class("hunter")
+	lp.weapon_rarity = 1
+	var made: Array[int] = []
+	var txt := func(t: String, r: int, amt: int = 0) -> String:
+		var p: LootPickup = gw_cozy._spawn_pickup_authority(lp.global_position + Vector3(1.0, 0.0, 0.0), "weapon", t, r, amt)
+		made.append(p.pickup_id)
+		return p.get_prompt_text(lp)
+	var up: String = txt.call("hunter", 3)
+	var down: String = txt.call("hunter", 0)
+	var same: String = txt.call("hunter", 1)
+	var axe: String = txt.call("warrior", 1)
+	var mine_sf: String = txt.call("hunter", 3, LootPickup.STARFORGED_AMOUNT)
+	var pot: LootPickup = gw_cozy._spawn_pickup_authority(lp.global_position, "potion_hp", "", 1, 1)
+	made.append(pot.pickup_id)
+	var cmp_ok: bool = up.contains("▲") and up.contains("21%") and down.contains("▼") and down.contains("11%") and same.contains("\n=") and axe.contains("▲") and axe.contains("▼") and mine_sf.contains("37%") and not pot.get_prompt_text(lp).contains("\n")
+	_assert(cmp_ok, "R146-2 Pickup prompt comparison: %s" % " | ".join([up.get_slice("\n", 1), down.get_slice("\n", 1), same.get_slice("\n", 1), axe.get_slice("\n", 1), mine_sf.get_slice("\n", 1)]))
+	# R146-3: HUD shows it as its own colored line and hides it for other prompts
+	var hud: Node = gw_cozy.hud
+	var sv_prompt: String = hud._base_interaction_prompt
+	hud.set_interaction_prompt(up)
+	var split_ok: bool = hud._prompt_cmp_lbl.visible and hud._prompt_cmp_lbl.text == up.get_slice("\n", 1) and not hud._prompt_lbl.text.contains("▲")
+	var green: Color = hud._prompt_cmp_lbl.get_theme_color("font_color")
+	hud.set_interaction_prompt(down)
+	var red: Color = hud._prompt_cmp_lbl.get_theme_color("font_color")
+	hud.set_interaction_prompt("[E] chest")
+	var hide_ok: bool = not hud._prompt_cmp_lbl.visible and hud._prompt_lbl.text == "[E] chest"
+	hud.set_interaction_prompt(sv_prompt)
+	_assert(split_ok and hide_ok and green.g > green.r and red.r > red.g, "R146-3 HUD comparison line: shown=%s, green up / red down, hidden for other prompts=%s" % [str(split_ok), str(hide_ok)])
+	for pid in made:
+		if gw_cozy.pickups.has(pid):
+			gw_cozy._cfs().remove_pickup_local(pid)
+	lp.starforged_weapon = sv[2]
+	lp.weapon_rarity = sv[1]
+	lp.set_weapon_class(sv[0])
 	lp._refresh_weapon_glow()
 	await tree.process_frame
 
