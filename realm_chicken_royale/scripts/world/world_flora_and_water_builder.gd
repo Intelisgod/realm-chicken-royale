@@ -1299,6 +1299,16 @@ func apply_tod_fireflies_and_starfall(tod: String) -> void:
 	wb._update_regional_particle_culling()
 
 
+const VIADUCT_PIER_X: float = 6.15
+const VIADUCT_PIER_W: float = 2.06
+## Underside of the arch model, from the pier inwards, as [outer point, inner point] in segment space (x, y).
+const VIADUCT_ARCH_SPANS: Array = [
+	[Vector2(5.12, 1.80), Vector2(4.24, 3.50)],
+	[Vector2(4.24, 3.50), Vector2(3.03, 4.50)],
+	[Vector2(3.03, 4.50), Vector2(1.90, 5.00)],
+]
+
+
 func build_spirit_express_viaduct() -> void:
 	wb.viaduct_arch_count = 0
 	var samples := wb.VIADUCT_RING_SAMPLES
@@ -1368,8 +1378,19 @@ func build_spirit_express_viaduct() -> void:
 	wb.viaduct_collider_body_count = 1
 	var shared_deck_box := BoxShape3D.new()
 	shared_deck_box.size = Vector3(14.28, 0.55, 4.20)
-	var shared_pier_box := BoxShape3D.new()
-	shared_pier_box.size = Vector3(2.34, 9.30, 4.20)
+	# Every arch ends in half a pier on both sides (x 5.12..7.18), and the arch curves in from y 1.8 to the deck
+	var arch_shapes: Array[ConvexPolygonShape3D] = []
+	for side_x in [-1.0, 1.0]:
+		for span in VIADUCT_ARCH_SPANS:
+			var pts := PackedVector3Array()
+			for z in [-2.10, 2.10]:
+				pts.append(Vector3(side_x * span[0].x, span[0].y, z))
+				pts.append(Vector3(side_x * span[1].x, span[1].y, z))
+				pts.append(Vector3(side_x * span[0].x, 5.70, z))
+				pts.append(Vector3(side_x * span[1].x, 5.70, z))
+			var arch_shape := ConvexPolygonShape3D.new()
+			arch_shape.points = pts
+			arch_shapes.append(arch_shape)
 
 	for i in range(samples):
 		var ang := (float(i) / float(samples)) * TAU
@@ -1386,19 +1407,9 @@ func build_spirit_express_viaduct() -> void:
 		var up_3d := side_3d.cross(tang_3d).normalized()
 		var seg_xf := Transform3D(Basis(tang_3d, up_3d, side_3d), pos_cur)
 
-		var terrain_here := TerrainMath.get_height(pos_cur.x, pos_cur.z)
 		if not arch_entries.is_empty():
 			var oct_i: int = clampi(int(floorf((float(i) / float(samples)) * 8.0)), 0, 7)
 			(viaduct_octants[oct_i] as Array).append(seg_xf)
-			if terrain_here < base_y - 3.2:
-				var ext_h := (base_y - 3.2) - terrain_here + 1.6
-				var ext_m := BoxMesh.new()
-				ext_m.size = Vector3(2.34, ext_h, 4.10)
-				ext_m.material = stone_mat
-				var ext_mi := MeshInstance3D.new()
-				ext_mi.mesh = ext_m
-				ext_mi.transform = seg_xf * Transform3D(Basis.IDENTITY, Vector3(-5.97, -3.4 - ext_h * 0.5, 0.0))
-				viaduct_root.add_child(ext_mi)
 		else:
 			var seg_node := Node3D.new()
 			seg_node.name = "ViaductArch_%d" % i
@@ -1418,10 +1429,32 @@ func build_spirit_express_viaduct() -> void:
 		deck_cs.shape = shared_deck_box
 		deck_cs.transform = seg_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 5.925, 0.0))
 		ring_sb.add_child(deck_cs)
-		var pier_cs := CollisionShape3D.new()
-		pier_cs.shape = shared_pier_box
-		pier_cs.transform = seg_xf * Transform3D(Basis.IDENTITY, Vector3(-5.97, 1.15, 0.0))
-		ring_sb.add_child(pier_cs)
+		for arch_shape in arch_shapes:
+			var arch_cs := CollisionShape3D.new()
+			arch_cs.shape = arch_shape
+			arch_cs.transform = seg_xf
+			ring_sb.add_child(arch_cs)
+		for side_x in [-1.0, 1.0]:
+			# The model's pier stops at y -3.5: over deep ground carry both the stone and its collider down to the bed
+			var foot: Vector3 = seg_xf * Vector3(VIADUCT_PIER_X * side_x, -3.4, 0.0)
+			var ext_h: float = maxf(0.0, foot.y + 0.2 - TerrainMath.get_height(foot.x, foot.z)) + 1.6
+			var pier_bottom := -3.5
+			if ext_h > 1.6:
+				pier_bottom = -3.4 - ext_h
+				if not arch_entries.is_empty():
+					var ext_m := BoxMesh.new()
+					ext_m.size = Vector3(VIADUCT_PIER_W, ext_h, 4.10)
+					ext_m.material = stone_mat
+					var ext_mi := MeshInstance3D.new()
+					ext_mi.mesh = ext_m
+					ext_mi.transform = seg_xf * Transform3D(Basis.IDENTITY, Vector3(VIADUCT_PIER_X * side_x, -3.4 - ext_h * 0.5, 0.0))
+					viaduct_root.add_child(ext_mi)
+			var pier_box := BoxShape3D.new()
+			pier_box.size = Vector3(VIADUCT_PIER_W, 5.8 - pier_bottom, 4.20)
+			var pier_cs := CollisionShape3D.new()
+			pier_cs.shape = pier_box
+			pier_cs.transform = seg_xf * Transform3D(Basis.IDENTITY, Vector3(VIADUCT_PIER_X * side_x, (5.8 + pier_bottom) * 0.5, 0.0))
+			ring_sb.add_child(pier_cs)
 		wb.viaduct_arch_count += 1
 
 	if not arch_entries.is_empty():
@@ -1467,7 +1500,7 @@ func build_spirit_express_viaduct() -> void:
 				wb._culled_mesh_count += 1
 
 	var st_ang := atan2(wb.clockwork_station_node.position.z, wb.clockwork_station_node.position.x) if is_instance_valid(wb.clockwork_station_node) else atan2(34.0, -104.0)
-	var ramp_angles := [st_ang, -1.52, 0.12, 1.56]
+	var ramp_angles := [st_ang - 0.05, -1.52, 0.12, 1.56]  # beside the station, not through it
 	for ri in range(ramp_angles.size()):
 		var ra: float = float(ramp_angles[ri])
 		var out_n := Vector3(cos(ra), 0.0, sin(ra))
@@ -1486,7 +1519,8 @@ func build_spirit_express_viaduct() -> void:
 		viaduct_root.add_child(ramp_holder)
 		var rsb := StaticBody3D.new()
 		wb._add_ramp_collider(rsb, bot_pt, top_pt, 3.2, 0.42)
-		wb._add_box_collider(rsb, Vector3(top_pt.x - out_n.x * 0.7, deck_y - 0.22, top_pt.z - out_n.z * 0.7), Vector3(3.4, 0.44, 3.4))
+		# Landing between the ramp and the deck: it starts where the ramp ends, or its edge is a step in the ramp
+		wb._add_box_collider(rsb, Vector3(top_pt.x - out_n.x * 1.7, deck_y - 0.22, top_pt.z - out_n.z * 1.7), Vector3(3.4, 0.44, 3.2), Vector3(0.0, -rad_to_deg(ra), 0.0))
 		ramp_holder.add_child(rsb)
 
 		var rdiff := top_pt - bot_pt
@@ -1511,6 +1545,10 @@ func build_spirit_express_viaduct() -> void:
 		sup_mi.position = Vector3(top_pt.x, deck_y - sup_h * 0.5 - 0.2, top_pt.z)
 		sup_mi.rotation.y = atan2(tang_n.x, tang_n.z)
 		ramp_holder.add_child(sup_mi)
+		# Its collider stays below the sloping ramp, so nobody trips over it on the way up
+		var sup_col_h := sup_h - 0.95
+		if sup_col_h > 0.4:
+			wb._add_box_collider(rsb, Vector3(top_pt.x, deck_y - 1.15 - sup_col_h * 0.5, top_pt.z), Vector3(2.8, sup_col_h, 2.2), Vector3(0.0, rad_to_deg(sup_mi.rotation.y), 0.0))
 
 
 func _spawn_cloud_cluster(parent: Node3D, cl_name: String, pos: Vector3, rot_y: float, sph: SphereMesh, c_shader_mat: ShaderMaterial, puff_xfs: Array[Transform3D]) -> Node3D:

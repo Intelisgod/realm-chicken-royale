@@ -37,6 +37,9 @@ void fragment() {
 	// Dual counter-scrolling vortex ribbons & crisp swirling arcane veins (NaN-safe!)
 	float vortex_wave = sin(angle * 10.0 + v_world_pos.y * 0.22 - TIME * 1.4) * 0.5 + 0.5;
 	float lightning = pow(clamp(1.0 - abs(sin(angle * 6.0 + n * 3.0 - TIME * 0.85)), 0.001, 1.0), 16.0);
+	// Next to the camera one bright vein would cover the whole screen: dim the veins and thin the wall there
+	float cam_fade = smoothstep(3.0, 22.0, distance(v_world_pos, CAMERA_POSITION_WORLD));
+	lightning *= mix(0.2, 1.0, cam_fade);
 	float ground_ribbon = exp(-max(0.0, v_world_pos.y - 1.0) * 0.16);
 
 	// Round 28: Shimmering vertical Starlight Aurora Curtains + Arcane Lattice near ground!
@@ -55,6 +58,8 @@ void fragment() {
 	col += arcane_cyan * (lightning * 0.95 + ground_ribbon * 0.42 + lattice);
 
 	float alpha = clamp(storm_color_primary.a + bands * 0.22 + fresnel * 0.18 + lightning * 0.24 + ground_ribbon * 0.22 + aurora_curtain * upper_mask * 0.14, 0.16, 0.84) * height_fade;
+
+	alpha *= mix(0.42, 1.0, cam_fade);
 
 	ALBEDO = col * 1.18;
 	ALPHA = alpha;

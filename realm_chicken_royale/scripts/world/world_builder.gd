@@ -3377,7 +3377,7 @@ func _build_pois_and_forges(forge_script: Script) -> void:
 				if _place_enterable_hero_building("grand_tavern_2f", towns_root, Vector3(center.x + 23.5, h, center.z - 22.0), -48.0, 1.0, true) == null:
 					if _place_enterable_hero_building("inn", towns_root, Vector3(center.x + 14.5, h, center.z - 12.0), -50.0, 1.0, true) == null:
 						_place_glb("res://assets/models/village/Inn.glb", towns_root, Vector3(center.x + 13.0, h, center.z - 11.0), -40.0, 2.4, Vector3(8.5, 7.0, 8.5))
-				_place_glb("res://assets/models/village/Bell_Tower.glb", towns_root, Vector3(center.x - 14.0, h, center.z + 11.0), 25.0, 2.6, Vector3(4.6, 10.5, 4.6))
+				_place_glb("res://assets/models/village/Bell_Tower.glb", towns_root, Vector3(center.x - 14.0, h, center.z + 11.0), 25.0, 2.6, Vector3(5.3, 10.5, 5.3))
 				if _place_enterable_hero_building("aaa_townhouse_2f", towns_root, Vector3(center.x + 22.5, h, center.z + 20.0), -132.0, 1.0, true) == null:
 					_place_glb("res://assets/models/village/House_1.glb", towns_root, Vector3(center.x + 14.0, h, center.z + 12.0), 140.0, 2.3, Vector3(4.8, 6.5, 5.8))
 				_place_glb("res://assets/models/village/Well.glb", towns_root, Vector3(center.x - 5.5, h, center.z + 8.5), 0.0, 2.0, Vector3(2.4, 2.5, 2.4))
@@ -3426,7 +3426,7 @@ func _build_pois_and_forges(forge_script: Script) -> void:
 				if _place_enterable_hero_building("grand_tavern_2f", towns_root, Vector3(center.x - 24.0, h, center.z + 21.5), 130.0, 1.0, true) == null:
 					if _place_enterable_hero_building("inn", towns_root, Vector3(center.x - 14.5, h, center.z + 13.0), 132.0, 1.0, true) == null:
 						_place_glb("res://assets/models/village/House_1.glb", towns_root, Vector3(center.x - 12.0, h, center.z + 10.5), 65.0, 2.3, Vector3(4.8, 6.5, 5.8))
-				_place_glb("res://assets/models/village/Bell_Tower.glb", towns_root, Vector3(center.x + 11.0, h, center.z - 10.5), -35.0, 2.7, Vector3(4.6, 10.5, 4.6))
+				_place_glb("res://assets/models/village/Bell_Tower.glb", towns_root, Vector3(center.x + 11.0, h, center.z - 10.5), -35.0, 2.7, Vector3(5.3, 10.5, 5.3))
 				if _place_enterable_hero_building("aaa_townhouse_2f", towns_root, Vector3(center.x + 22.5, h, center.z + 18.5), -130.0, 1.0, true) == null:
 					_place_glb("res://assets/models/village/House_2.glb", towns_root, Vector3(center.x + 12.0, h, center.z + 10.0), -110.0, 2.3, Vector3(5.0, 6.5, 5.5))
 			"oasis":
@@ -5593,6 +5593,14 @@ func _build_clockwork_train_station() -> void:
 	plinth_mi.position = Vector3(0.0, -0.94, 0.0)
 	clockwork_station_node.add_child(plinth_mi)
 
+	var st_sb := StaticBody3D.new()
+	st_sb.name = "StationCollision"
+	_add_box_collider(st_sb, Vector3(0.0, -0.09, 0.735), Vector3(7.43, 1.82, 7.52))  # stone platform
+	_add_box_collider(st_sb, Vector3(0.0, 2.54, -0.70), Vector3(6.90, 3.46, 4.40))  # ticket hall
+	for post_x in [-3.08, 3.08]:
+		_add_box_collider(st_sb, Vector3(post_x, 2.20, 4.02), Vector3(0.32, 2.80, 0.32))
+	clockwork_station_node.add_child(st_sb)
+
 	# Animated golden clockwork hand mounted cleanly on station clock turret face!
 	var hand_piv := Node3D.new()
 	hand_piv.name = "StationClockHandPivot"
@@ -7024,6 +7032,9 @@ func _build_stone_arch_bridges() -> void:
 		# Slim side parapet guard colliders along Z = ±2.02 (center 3.75m carriageway completely open!)
 		for sz in [-2.02, 2.02]:
 			_add_box_collider(sb, Vector3(0.0, 1.15, sz), Vector3(span_w - 0.8, 1.45, 0.30))
+		# Stone abutments under both ends of the deck
+		for side_x in [-1.0, 1.0]:
+			_add_box_collider(sb, Vector3(side_x * 10.02 * span_scale_x, -2.43, 0.0), Vector3(1.95 * span_scale_x, 4.35, 4.72))
 		holder.add_child(sb)
 
 		var blgt := OmniLight3D.new()
@@ -8593,24 +8604,26 @@ func _build_ancient_spirit_forest_region() -> void:
 			finst.scale = Vector3.ONE * 4.4
 			holder.add_child(finst)
 
-		# Walk-through arched root base matching #84: 4 diagonal root colliders (±2.015, 1.30, ±2.015) r=0.62 h=2.75 + upper trunk (0, 5.50, 0) r=1.25 h=5.80!
+		# Solid trunk (r 1.3) flaring out into the roots, as the model has it
 		var sb := StaticBody3D.new()
 		sb.name = "SpiritTreeRootCollision"
-		for rx_s in [-1.0, 1.0]:
-			for rz_s in [-1.0, 1.0]:
-				var cs := CollisionShape3D.new()
-				var cyl := CylinderShape3D.new()
-				cyl.radius = 0.62
-				cyl.height = 2.75
-				cs.shape = cyl
-				cs.position = Vector3(rx_s * 2.015, 1.30, rz_s * 2.015)
-				sb.add_child(cs)
+		var root_pts := PackedVector3Array()
+		for ri in range(12):
+			var root_dir := Vector3(cos(TAU * ri / 12.0), 0.0, sin(TAU * ri / 12.0))
+			root_pts.append(root_dir * 2.35 + Vector3(0.0, -0.9, 0.0))
+			root_pts.append(root_dir * 2.35)
+			root_pts.append(root_dir * 1.3 + Vector3(0.0, 1.6, 0.0))
+		var root_shape := ConvexPolygonShape3D.new()
+		root_shape.points = root_pts
+		var root_cs := CollisionShape3D.new()
+		root_cs.shape = root_shape
+		sb.add_child(root_cs)
 		var trunk_cs := CollisionShape3D.new()
 		var trunk_cyl := CylinderShape3D.new()
-		trunk_cyl.radius = 1.25
-		trunk_cyl.height = 5.80
+		trunk_cyl.radius = 1.28
+		trunk_cyl.height = 7.90
 		trunk_cs.shape = trunk_cyl
-		trunk_cs.position = Vector3(0.0, 5.50, 0.0)
+		trunk_cs.position = Vector3(0.0, 3.95, 0.0)
 		sb.add_child(trunk_cs)
 		holder.add_child(sb)
 

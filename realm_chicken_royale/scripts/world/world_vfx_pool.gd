@@ -1,6 +1,8 @@
 class_name WorldVfxPool
 extends Node3D
 
+const WorldLabelScaler := preload("res://scripts/world/world_label_scaler.gd")
+
 ## Round 80 GPU/CPU Frame-Time & VFX Pooling Module
 ## Recycles footstep dust puffs and compact hit impact flashes with ZERO per-step
 ## Mesh/Material/Node allocations during combat and movement!
@@ -31,6 +33,8 @@ var _petal_mm: MultiMesh = null
 var _petal_active: Array[Dictionary] = []
 var _petal_cursor: int = 0
 
+# Largest size on screen (share of screen height) per font pixel: a 48 px number stops growing at 4%, a crit at 5.5%
+const LABEL_MAX_H_PER_FONT_PX: float = 0.04 / 48.0
 var _label_nodes: Array[Label3D] = []
 var _label_active: Array[Dictionary] = []
 var _label_cursor: int = 0
@@ -350,6 +354,7 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 	var active_now: int = 0
+	var label_cam: Camera3D = get_viewport().get_camera_3d()
 
 	for i in range(_dust_nodes.size()):
 		var st: Dictionary = _dust_active[i]
@@ -463,13 +468,15 @@ func _process(delta: float) -> void:
 		var p := lbl.global_position
 		p.y = float(st["start_y"]) + float(st["rise_h"]) * ease_out
 		lbl.global_position = p
+		var pop: float = 1.0
 		if bool(st["is_crit"]):
 			if elapsed < 0.14:
-				lbl.scale = Vector3.ONE * lerpf(0.55, 1.30, elapsed / 0.14)
+				pop = lerpf(0.55, 1.30, elapsed / 0.14)
 			elif elapsed < 0.32:
-				lbl.scale = Vector3.ONE * lerpf(1.30, 1.0, (elapsed - 0.14) / 0.18)
-			else:
-				lbl.scale = Vector3.ONE
+				pop = lerpf(1.30, 1.0, (elapsed - 0.14) / 0.18)
+		if label_cam != null:
+			pop *= WorldLabelScaler.near_factor(label_cam, p, float(lbl.font_size) * lbl.pixel_size, 0.0, float(lbl.font_size) * LABEL_MAX_H_PER_FONT_PX)
+		lbl.scale = Vector3.ONE * pop
 		var fdel: float = float(st["fade_delay"])
 		var alpha: float = 1.0
 		if elapsed > fdel:

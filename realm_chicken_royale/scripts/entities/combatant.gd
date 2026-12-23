@@ -721,9 +721,10 @@ func _update_bot_distance_lod(delta: float) -> void:
 				_ensure_horse_visual_built()
 			if life_state == LifeState.CHICKEN and _chicken_node == null:
 				_ensure_chicken_visual_built()
-			if _human_anim != null and (life_state == LifeState.HUMAN or life_state == LifeState.MOUNTED):
+			# Nothing to resume on a rig that was never played: the pose update starts its first clip
+			if _human_anim != null and _human_anim.assigned_animation != "" and (life_state == LifeState.HUMAN or life_state == LifeState.MOUNTED):
 				_human_anim.play()
-			if _horse_anim != null and life_state == LifeState.MOUNTED:
+			if _horse_anim != null and _horse_anim.assigned_animation != "" and life_state == LifeState.MOUNTED:
 				_horse_anim.play()
 	if _visual_pivot != null and is_instance_valid(_visual_pivot):
 		if _visual_pivot.visible and dist_sq > 24025.0: # > 155m cull sub-6px bot mesh
@@ -3781,7 +3782,16 @@ func _process_controlled_movement(delta: float) -> void:
 			velocity.x *= (1.0 - wade_drag)
 			velocity.z *= (1.0 - wade_drag)
 
-	move_and_slide()
+	# Distant bots skip physics frames and pass the summed time in delta, but move_and_slide() always moves for one
+	# frame. Without this they crossed the map at 1/3 or 1/5 of their speed and died in the storm.
+	var frame_dt: float = get_physics_process_delta_time()
+	var time_ratio: float = clampf(delta / frame_dt, 1.0, 6.0) if frame_dt > 0.0 else 1.0
+	if time_ratio > 1.01:
+		velocity *= time_ratio
+		move_and_slide()
+		velocity /= time_ratio
+	else:
+		move_and_slide()
 
 	var landed_now: bool = (not _was_on_floor_prev) and is_on_floor()
 	if landed_now:

@@ -189,6 +189,10 @@ func _ready() -> void:
 	_net_target_pos = global_position
 	_net_target_yaw = rotation.y
 	_setup_collision()
+	# Round 151: a boss is taller than the open pavilion roof of its own altar, so its body sat inside that mesh and each
+	# move cost up to 11 ms. Those roofs only exist for players to stand on.
+	for roof in get_tree().get_nodes_in_group("roof_only_body"):
+		add_collision_exception_with(roof)
 	_setup_visuals()
 
 

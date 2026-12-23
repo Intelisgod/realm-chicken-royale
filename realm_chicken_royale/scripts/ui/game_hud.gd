@@ -1,5 +1,7 @@
 extends Control
 
+const MapNameLayout := preload("res://scripts/ui/map_name_layout.gd")
+
 signal return_to_menu_requested
 signal play_again_requested
 signal resume_requested
@@ -2597,8 +2599,13 @@ class MinimapView extends Control:
 	var world_ref: Node = null
 	var player_ref: PlayerController = null
 
+	var _used_name_rects: Array[Rect2] = []
+
 	func _init() -> void:
 		clip_contents = true
+
+	func _draw_place_name(font: Font, text: String, anchor: Vector2, fsz: int, col: Color, outline: int, outline_col: Color, must_draw: bool) -> void:
+		MapNameLayout.draw_name(self, _used_name_rects, font, text, anchor, fsz, col, outline, outline_col, must_draw)
 
 	func _draw() -> void:
 		var sz := size
@@ -2614,9 +2621,12 @@ class MinimapView extends Control:
 		draw_arc(center_px, 210.0 * scale_px, 0.0, TAU, 40, Color(0.98, 0.95, 0.86, 0.14), 1.0)
 
 		var font := get_theme_default_font()
-		var drawn_poi_pts: Array[Vector2] = []
 		var inner_rect := Rect2(Vector2(18.0, 18.0), sz - Vector2(36.0, 36.0))
 		var hz_idx := MapCartography.get_hot_zone_poi_index(world_ref)
+		# Keep names off the player arrow and off the RIVAL mark
+		_used_name_rects.clear()
+		_used_name_rects.append(Rect2(center_px - Vector2(9.0, 9.0), Vector2(18.0, 18.0)))
+		MapNameLayout.reserve_rival(self, _used_name_rects, world_ref, font, map_origin_px, scale_px)
 		for poi_i in range(GameConfig.POI_LOCATIONS.size()):
 			var poi: Dictionary = GameConfig.POI_LOCATIONS[poi_i]
 			var p3: Vector3 = poi["pos"]
@@ -2631,10 +2641,9 @@ class MinimapView extends Control:
 				draw_arc(pp_poi, poi_r, 0.0, TAU, 24, Color(0.98, 0.92, 0.72, 0.24), 1.1)
 			var short_name := String(poi["name"]).replace(" Forge", "").to_upper()
 			if font != null and inner_rect.has_point(pp_poi):
-				drawn_poi_pts.append(pp_poi)
-				MapCartography.draw_outlined_text(self, font, pp_poi + Vector2(-46, -12), short_name, 92.0, 9, Color(1.0, 0.94, 0.52, 0.99) if poi_i == hz_idx else Color(0.99, 0.95, 0.86, 0.96), 3, Color(0.06, 0.07, 0.06, 0.95))
+				_draw_place_name(font, short_name, pp_poi + Vector2(0, -12), 9, Color(1.0, 0.94, 0.52, 0.99) if poi_i == hz_idx else Color(0.99, 0.95, 0.86, 0.96), 3, Color(0.06, 0.07, 0.06, 0.95), true)
 				if poi_i == hz_idx:
-					MapCartography.draw_outlined_text(self, font, pp_poi + Vector2(-46, 15), "🔥 HOT ZONE", 92.0, 8, Color(1.0, 0.88, 0.30, 0.99), 2, Color(0.06, 0.07, 0.06, 0.95))
+					_draw_place_name(font, "🔥 HOT ZONE", pp_poi + Vector2(0, 15), 8, Color(1.0, 0.88, 0.30, 0.99), 2, Color(0.06, 0.07, 0.06, 0.95), true)
 		if font != null:
 			for b_spec in MapCartography.BIOME_REGION_BANNERS:
 				var bw: Vector2 = b_spec["pos"]
@@ -2643,16 +2652,9 @@ class MinimapView extends Control:
 				var bpx := map_origin_px + bw * scale_px
 				if not inner_rect.has_point(bpx):
 					continue
-				var overlaps_poi := false
-				for dp in drawn_poi_pts:
-					if bpx.distance_to(dp) < 34.0:
-						overlaps_poi = true
-						break
-				if overlaps_poi:
-					continue
 				var bcol: Color = b_spec["col"]
 				var bol: Color = b_spec["outline"]
-				MapCartography.draw_outlined_text(self, font, bpx + Vector2(-64.0, 0.0), String(b_spec["en"]), 128.0, 8, Color(bcol.r, bcol.g, bcol.b, 0.52), 2, Color(bol.r, bol.g, bol.b, 0.65))
+				_draw_place_name(font, String(b_spec["en"]), bpx, 8, Color(bcol.r, bcol.g, bcol.b, 0.52), 2, Color(bol.r, bol.g, bol.b, 0.65), false)
 
 		if world_ref != null and world_ref.world_builder != null:
 			for f in world_ref.world_builder.forges:
@@ -2871,7 +2873,7 @@ class MinimapView extends Control:
 		elif fw_arena_mm is Vector2 and font != null:
 			var fa_w2: Vector2 = fw_arena_mm as Vector2
 			if fa_w2.distance_to(focus_w) <= radar_rad + 24.0:
-				MapCartography.draw_outlined_text(self, font, map_origin_px + fa_w2 * scale_px + Vector2(-56.0, 12.0), GameConfig.tr_keyed("❄️ Frost Wyrm Arena", "❄️ ลานมังกรหิมะ"), 112.0, 8, Color(0.72, 0.95, 1.0, 0.86), 2, Color(0.04, 0.12, 0.20, 0.92))
+				_draw_place_name(font, GameConfig.tr_keyed("❄️ Frost Wyrm Arena", "❄️ ลานมังกรหิมะ"), map_origin_px + fa_w2 * scale_px + Vector2(0.0, 12.0), 8, Color(0.72, 0.95, 1.0, 0.86), 2, Color(0.04, 0.12, 0.20, 0.92), true)
 		var sx_arena_mm: Variant = MapCartography.get_sun_sphinx_arena_xz(world_ref)
 		if sx_arena_mm is Vector2:
 			var sa_w: Vector2 = sx_arena_mm as Vector2
@@ -2887,7 +2889,7 @@ class MinimapView extends Control:
 		elif sx_arena_mm is Vector2 and font != null:
 			var sa_w2: Vector2 = sx_arena_mm as Vector2
 			if sa_w2.distance_to(focus_w) <= radar_rad + 24.0:
-				MapCartography.draw_outlined_text(self, font, map_origin_px + sa_w2 * scale_px + Vector2(-62.0, 12.0), GameConfig.tr_keyed("☀️ Sun Sphinx Arena", "☀️ ลานสฟิงซ์สุริยัน"), 124.0, 8, Color(1.0, 0.90, 0.48, 0.88), 2, Color(0.20, 0.12, 0.04, 0.92))
+				_draw_place_name(font, GameConfig.tr_keyed("☀️ Sun Sphinx Arena", "☀️ ลานสฟิงซ์สุริยัน"), map_origin_px + sa_w2 * scale_px + Vector2(0.0, 12.0), 8, Color(1.0, 0.90, 0.48, 0.88), 2, Color(0.20, 0.12, 0.04, 0.92), true)
 		for sf_mm in MapCartography.gather_starfall_crystals(world_ref):
 			var sf_p3: Vector3 = sf_mm["pos"] as Vector3
 			var sf_w := Vector2(sf_p3.x, sf_p3.z)
@@ -2990,7 +2992,7 @@ class MinimapView extends Control:
 					draw_arc(clamped_r_mm, 7.2, 0.0, TAU, 20, Color(1.0, 0.84, 0.26, 0.95), 1.8)
 					draw_circle(clamped_r_mm, 3.5, Color(cb_enemy_mm.r, cb_enemy_mm.g, cb_enemy_mm.b, 0.98))
 					if font != null:
-						MapCartography.draw_outlined_text(self, font, clamped_r_mm + Vector2(-42.0, -9.0), "⚔️ RIVAL", 84.0, 8, Color(1.0, 0.90, 0.42, 0.98), 2)
+						MapNameLayout.draw_rival(self, font, clamped_r_mm)
 
 		if world_ref != null and world_ref.has_method("get_partner_combatant"):
 			var partner: Combatant = world_ref.call("get_partner_combatant")
@@ -8794,13 +8796,14 @@ func _layout_loot_toast_container() -> void:
 		_loot_toast_container.offset_bottom = bot_offset
 		_loot_toast_container.offset_top = bot_offset - 104.0
 
-	var font := get_theme_default_font()
 	for lc in _loot_toast_container.get_children():
 		if lc is PanelContainer:
 			for sub in lc.get_children():
 				if sub is Label:
 					var lbl := sub as Label
-					var nat_w: float = font.get_string_size(lbl.text, HORIZONTAL_ALIGNMENT_RIGHT, -1, 11).x + 6.0 if font != null else 160.0
+					# Measure with the font and size the label is drawn with; a smaller size here cut the end off with "..."
+					var lbl_font: Font = lbl.get_theme_font("font")
+					var nat_w: float = lbl_font.get_string_size(lbl.text, HORIZONTAL_ALIGNMENT_RIGHT, -1, lbl.get_theme_font_size("font_size")).x + 8.0 if lbl_font != null else 200.0
 					lbl.clip_text = true
 					lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 					lbl.custom_minimum_size.x = minf(nat_w, max_lbl_w)
@@ -10536,7 +10539,6 @@ func _refresh_abilities_and_banners() -> void:
 	_update_r60_buff_pills()
 	_update_starfall_interact_prompt()
 	_update_bounty_tracker_pill()
-	_update_weather_status_pill()
 	_update_duo_synergy_pill()
 	_update_r63_festival_pills()
 	_update_r64_sky_momentum_pill()

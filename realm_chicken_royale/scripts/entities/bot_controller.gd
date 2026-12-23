@@ -405,6 +405,19 @@ const HEAL_RETREAT_DURATION: float = 1.4
 const DUO_AUTO_RESCUE_HP_RATIO: float = 0.45
 const DUO_AUTO_RESCUE_MAX_DIST: float = 34.0
 const ARMOR_BREAK_FOCUS_DURATION: float = 4.0
+# Opening: under-geared bots loot first and only fight up close or when shot at
+const LOOT_PHASE_SEC: float = 95.0
+const LOOT_PHASE_SEC_BLITZ: float = 35.0
+const LOOT_PHASE_SCAN_RANGE: float = 18.0
+const LOOT_PHASE_CHEST_RANGE: float = 120.0
+const UNDERGEARED_CHEST_RANGE: float = 60.0
+const DEFAULT_CHEST_RANGE: float = 26.0
+const LOOT_RETALIATE_SEC: float = 4.0
+# Bot-vs-bot aim tightens after the opening so fights finish. Never applied against humans or their living partner's bot.
+const BOT_DUEL_SPREAD_MULT: float = 0.38
+const BOT_DUEL_CHICKEN_SPREAD_MULT: float = 0.25
+const BOT_DUEL_RAMP_START_SEC: float = 60.0
+const BOT_DUEL_RAMP_END_SEC: float = 110.0
 
 var ai_state: String = "roam"
 var current_combat_target: Combatant = null
@@ -425,6 +438,32 @@ var _stuck_anchor_init: bool = false
 var _stuck_recover_timer: float = 0.0
 var _stuck_escape_dir: Vector3 = Vector3.ZERO
 var _stuck_consecutive_count: int = 0
+
+# Round 150: escaping the storm must make progress. A shortcut that is not reached in time is dropped,
+# and a bot pinned against a building walks around it instead of pushing into the wall until it dies.
+const ROTATE_WALK_SPEED: float = 4.6
+const STORM_PROGRESS_WINDOW: float = 3.0
+const STORM_PROGRESS_MIN_M: float = 7.0
+const STORM_SHORTCUT_TIMEOUT: float = 7.0
+const STORM_SHORTCUT_BAN: float = 40.0
+var _storm_check_t: float = -100.0
+var _storm_check_dist: float = 0.0
+var _storm_last_seen_t: float = -100.0
+var _storm_fail_count: int = 0
+var _storm_detour_until: float = -100.0
+var _storm_detour_dir: Vector3 = Vector3.ZERO
+var _storm_side: float = 1.0
+var _storm_goal: Vector2 = Vector2.ZERO
+var _storm_shortcut: String = ""
+var _storm_shortcut_t: float = 0.0
+var _storm_shortcut_ban: Dictionary = {}
+var _storm_no_shortcut_until: float = -100.0
+var _zone_route := PackedVector2Array()
+var _zone_route_idx: int = 0
+var _zone_route_t: float = -100.0
+var _zone_exit_count: int = 0
+var _zone_route_goal: Vector2 = Vector2.ZERO
+var _zone_following: bool = false
 var _doorway_steer_cd: float = 0.0
 var _loot_target_key: String = ""
 var _loot_target_blocked_time: float = 0.0
@@ -456,6 +495,8 @@ var _high_ground_holding: bool = false
 var _heal_retreat_timer: float = 0.0
 var _heal_retreat_cd: float = 0.0
 var _heal_retreat_dir: Vector3 = Vector3.ZERO
+var _match_clock: float = 0.0  # own clock: the world's match clock stops when the local player is out
+var _retaliate_timer: float = 0.0
 var _focus_broken_target_id: int = -1
 var _focus_broken_target_timer: float = 0.0
 var last_tactical_ping_type: String = ""
@@ -511,6 +552,9 @@ func _physics_process(delta: float) -> void:
 	var eff_delta: float = minf(0.085, _far_phys_accum + delta)
 	_far_phys_accum = 0.0
 	delta = eff_delta
+	_match_clock += delta
+	if _retaliate_timer > 0.0:
+		_retaliate_timer = maxf(0.0, _retaliate_timer - delta)
 	if _evade_burst_timer > 0.0:
 		_evade_burst_timer = maxf(0.0, _evade_burst_timer - delta)
 	if _spot_callout_cd > 0.0:
@@ -577,13 +621,20 @@ func _think(delta: float) -> void:
 	_want_jump = false
 
 	if _ai_timer <= 0.0:
-		_ai_timer = _rng.randf_range(0.80, 1.15) if _far_phys_div >= 3 else _rng.randf_range(0.28, 0.44)
+		# Shots are only fired from a decision, so a far bot in a fight has to keep deciding at a combat pace
+		var slow_think: bool = _far_phys_div >= 3 and not is_instance_valid(current_combat_target)
+		_ai_timer = _rng.randf_range(0.80, 1.15) if slow_think else _rng.randf_range(0.28, 0.44)
 		_evaluate_decision()
 	elif life_state == LifeState.HUMAN and not is_gliding and not is_ziplining:
 		var any_boss_tg: bool = (world_ref != null and ((not world_ref.has_method("has_active_boss_telegraphs")) or bool(world_ref.call("has_active_boss_telegraphs"))))
 		if any_boss_tg and ai_state != "dodge_boss_aoe" and not _find_threatening_boss_telegraph().is_empty():
 			_ai_timer = _rng.randf_range(0.20, 0.30)
 			_evaluate_decision()
+	if _zone_following and _stuck_recover_timer <= 0.0:
+		# Steer along the route every frame: between two decisions a running bot covers 2-3 m, wider than a door
+		var step_dir := _follow_zone_route(_zone_route_goal)
+		if step_dir != Vector3.ZERO:
+			_desired_dir = step_dir
 	_update_stuck_recovery(delta)
 
 
@@ -1067,11 +1118,30 @@ func get_aim_spread_for_target(target: Combatant) -> float:
 	var base_spread := 1.20 if (get_weapon_class() == "assassin" or get_weapon_class() == "hunter") else 1.50
 	var dist_spread := clampf(dist * 0.032, 0.0, 1.45)
 	var move_spread := 0.48 if horiz_vel.length() > 3.2 else 0.0
-	var spread := (base_spread + dist_spread + move_spread) * diff_spread
+	var spread := (base_spread + dist_spread + move_spread) * diff_spread * get_bot_duel_spread_mult(target)
 	# Round 55: Assassin [F] Smoke Veil heavily degrades bot accuracy!
 	if is_target_veiled_by_smoke(target):
 		spread *= 2.65
 	return spread
+
+
+## 0 = normal aim, 1 = full bot-vs-bot aim. Stays 0 against humans, for a living human's partner bot, and in duels.
+func get_bot_duel_focus(target: Combatant) -> float:
+	if not (target is BotController) or GameConfig.match_mode == "duel_1v1":
+		return 0.0
+	if _has_human_teammate() or (target as BotController)._has_human_teammate():
+		return 0.0
+	if target.life_state == LifeState.CHICKEN:
+		return 1.0  # a downed bot gets finished at any point of the match
+	var pace: float = LOOT_PHASE_SEC_BLITZ / LOOT_PHASE_SEC if GameConfig.match_pace == "blitz" else 1.0
+	return clampf(inverse_lerp(BOT_DUEL_RAMP_START_SEC * pace, BOT_DUEL_RAMP_END_SEC * pace, _match_clock), 0.0, 1.0)
+
+
+func get_bot_duel_spread_mult(target: Combatant) -> float:
+	var focus: float = get_bot_duel_focus(target)
+	if focus <= 0.0:
+		return 1.0
+	return lerpf(1.0, BOT_DUEL_CHICKEN_SPREAD_MULT if target.life_state == LifeState.CHICKEN else BOT_DUEL_SPREAD_MULT, focus)
 
 
 func _find_nearby_enemy_chicken(max_range: float = EXECUTE_CHICKEN_RANGE) -> Combatant:
@@ -1114,6 +1184,7 @@ func _evaluate_decision() -> void:
 		return
 	_in_combat_strafe = false
 	current_combat_target = null
+	_zone_following = false
 
 	if is_ziplining:
 		ai_state = "ziplining"
@@ -1180,6 +1251,151 @@ func _evaluate_decision() -> void:
 		try_mount_gallop_spur()
 	elif roam_dist > 48.0 and life_state == LifeState.HUMAN and _rng.randf() < 0.25:
 		try_toggle_mount(true)
+
+
+## True when a bot outside the next circle has just enough time left to walk there before the storm closes.
+func _should_rotate_early() -> bool:
+	if world_ref == null or not ("storm_zone" in world_ref) or world_ref.storm_zone == null or GameConfig.match_pace == "explore":
+		return false
+	var sz: Object = world_ref.storm_zone
+	var phases: Array = sz.active_phases
+	var idx: int = int(sz.phase_idx)
+	if idx < 0 or idx >= phases.size():
+		return false
+	var gap: float = Vector2(global_position.x, global_position.z).distance_to(sz.next_center) - float(sz.next_radius)
+	if gap <= 0.0:
+		return false
+	var left: float = float(sz.timer_left) + (0.0 if bool(sz.is_shrinking) else float(phases[idx]["shrink"]))
+	return left < gap / ROTATE_WALK_SPEED + 14.0
+
+
+func _sim_now() -> float:
+	return float(Engine.get_physics_frames()) / float(Engine.physics_ticks_per_second)
+
+
+func _storm_shortcut_ok(key: String) -> bool:
+	return _sim_now() >= maxf(float(_storm_shortcut_ban.get(key, -1.0)), _storm_no_shortcut_until)
+
+
+## A pad behind the bot sends it back and forth between the pad and its landing spot.
+func _is_on_the_way(spot: Vector3, to_safe: Vector3) -> bool:
+	var to_spot := Vector3(spot.x - global_position.x, 0.0, spot.z - global_position.z)
+	return to_spot.length() < 5.0 or to_spot.normalized().dot(to_safe) > 0.35
+
+
+func _use_storm_shortcut(key: String) -> void:
+	var now := _sim_now()
+	if _storm_shortcut != key:
+		_storm_shortcut = key
+		_storm_shortcut_t = now
+	elif now - _storm_shortcut_t > STORM_SHORTCUT_TIMEOUT:
+		_storm_shortcut_ban[key] = now + STORM_SHORTCUT_BAN
+		_storm_shortcut = ""
+
+
+## Returns the direction to walk around whatever blocks the way to the zone, or ZERO while the direct way works.
+func _get_storm_detour(to_safe: Vector3, goal: Vector2) -> Vector3:
+	var now := _sim_now()
+	var dist_to_center: float = goal.distance_to(Vector2(global_position.x, global_position.z))
+	if now - _storm_last_seen_t > 4.0 or goal.distance_to(_storm_goal) > 1.0:
+		_storm_goal = goal
+		_storm_check_t = now
+		_storm_check_dist = dist_to_center
+		_storm_fail_count = 0
+		_storm_detour_until = -100.0
+		_storm_shortcut = ""
+		_zone_route.clear()
+		_zone_route_t = -100.0
+	_storm_last_seen_t = now
+	if now < _storm_detour_until:
+		if is_on_wall():
+			_storm_detour_dir = _probe_storm_detour(to_safe)
+		return _storm_detour_dir
+	if _storm_detour_until > _storm_check_t:
+		_storm_check_t = now
+		_storm_check_dist = dist_to_center
+	# The way out of a building may lead away from the zone; allow it a little time
+	if _is_leaving_building() and now - _zone_route_t < 9.0:
+		_storm_check_t = now
+		_storm_check_dist = dist_to_center
+		return Vector3.ZERO
+	if now - _storm_check_t < STORM_PROGRESS_WINDOW:
+		return Vector3.ZERO
+	var progressed: bool = _storm_check_dist - dist_to_center >= STORM_PROGRESS_MIN_M
+	_storm_check_t = now
+	_storm_check_dist = dist_to_center
+	if progressed:
+		_storm_fail_count = 0
+		return Vector3.ZERO
+	_storm_fail_count += 1
+	if not _storm_shortcut.is_empty():
+		_storm_shortcut_ban[_storm_shortcut] = now + STORM_SHORTCUT_BAN
+		_storm_shortcut = ""
+	_storm_no_shortcut_until = now + 12.0
+	_zone_route.clear()
+	_zone_route_t = -100.0
+	# First answer to being blocked: a fresh route on the walking map. Feeling along the wall is the backup.
+	if _storm_fail_count % 2 == 1 and _follow_zone_route(goal) != Vector3.ZERO:
+		return Vector3.ZERO
+	if _storm_fail_count % 4 == 0:
+		_storm_side *= -1.0
+	_storm_detour_until = now + minf(1.6 + 0.9 * float(_storm_fail_count), 6.0)
+	_storm_detour_dir = _probe_storm_detour(to_safe)
+	return _storm_detour_dir
+
+
+func _is_leaving_building() -> bool:
+	return _zone_route_idx < _zone_exit_count and _zone_route_idx < _zone_route.size()
+
+
+## Direction along the walking-map route to the goal, or ZERO when there is no route.
+func _follow_zone_route(goal: Vector2) -> Vector3:
+	if world_ref == null or not ("zone_route_grid" in world_ref) or not is_instance_valid(world_ref.zone_route_grid):
+		return Vector3.ZERO
+	var now := _sim_now()
+	var here := Vector2(global_position.x, global_position.z)
+	var off_route: bool = _zone_route_idx < _zone_route.size() and here.distance_to(_zone_route[_zone_route_idx]) > 14.0
+	if (_zone_route.is_empty() or off_route or _zone_route_idx >= _zone_route.size()) and now - _zone_route_t > 1.5:
+		var fresh: Dictionary = world_ref.zone_route_grid.get_route(global_position, goal)
+		if not fresh.is_empty():
+			_zone_route = fresh["points"]
+			_zone_exit_count = int(fresh["exit_count"])
+			_zone_route_idx = 0
+			_zone_route_t = now
+			_zone_route_goal = goal
+	while _zone_route_idx < _zone_route.size() and here.distance_to(_zone_route[_zone_route_idx]) < (0.7 if _zone_route_idx < _zone_exit_count else 3.4):
+		_zone_route_idx += 1
+	if _zone_route_idx >= _zone_route.size():
+		return Vector3.ZERO
+	_zone_following = true
+	var to_pt: Vector2 = _zone_route[_zone_route_idx] - here
+	return Vector3(to_pt.x, 0.0, to_pt.y).normalized()
+
+
+## First open heading on one side of the blocked line; the side stays the same so the bot follows the wall to its end.
+func _probe_storm_detour(to_safe: Vector3) -> Vector3:
+	var w3d := get_world_3d()
+	var best := to_safe.rotated(Vector3.UP, deg_to_rad(90.0) * _storm_side)
+	if w3d == null or w3d.direct_space_state == null:
+		return best
+	var need: float = 12.0
+	var best_clear: float = -1.0
+	for ang in [45.0, 70.0, 95.0, 120.0, 150.0, 180.0]:
+		var cand := to_safe.rotated(Vector3.UP, deg_to_rad(ang) * _storm_side).normalized()
+		var clear: float = need
+		for hgt in [0.55, 1.5]:
+			var from := global_position + Vector3(0.0, hgt, 0.0)
+			var q := PhysicsRayQueryParameters3D.create(from, from + cand * need + Vector3(0.0, 1.2, 0.0), 1)
+			q.exclude = [get_rid()]
+			var hit: Dictionary = w3d.direct_space_state.intersect_ray(q)
+			if not hit.is_empty() and (hit["normal"] as Vector3).y < 0.65:
+				clear = minf(clear, from.distance_to(hit["position"] as Vector3))
+		if clear >= need - 0.1:
+			return cand
+		if clear > best_clear:
+			best_clear = clear
+			best = cand
+	return best
 
 
 func _eval_macro_rotation_decision(storm_center: Vector2, storm_rad: float, dist_to_center: float, survival_pass: bool = true) -> bool:
@@ -1277,7 +1493,22 @@ func _eval_macro_rotation_decision(storm_center: Vector2, storm_rad: float, dist
 				try_use_potion(true)
 			elif storm_pot_act == "armor":
 				try_use_potion(false)
-			if zipline_cd <= 0.0 and world_ref.world_builder != null and "zipline_routes" in world_ref.world_builder:
+			var detour := _get_storm_detour(to_safe, pref_c)
+			var grid: Node = world_ref.zone_route_grid if "zone_route_grid" in world_ref else null
+			if detour == Vector3.ZERO and is_instance_valid(grid) and grid.ready_to_use and not grid.is_open(Vector2(global_position.x, global_position.z)):
+				# Indoors: find the door first, on foot, before any shortcut
+				var exit_dir := _follow_zone_route(pref_c)
+				if exit_dir != Vector3.ZERO:
+					_desired_dir = exit_dir
+					if life_state == LifeState.MOUNTED and _is_leaving_building():
+						try_toggle_mount(false)
+					return true
+			if detour != Vector3.ZERO:
+				_desired_dir = detour
+				if _storm_fail_count >= 2 and _storm_fail_count % 3 == 2 and life_state == LifeState.HUMAN and move_ab_cd <= 0.0:
+					try_movement_ability(atan2(-detour.x, -detour.z), 0.35)
+				return true
+			if zipline_cd <= 0.0 and _storm_shortcut_ok("zip") and world_ref.world_builder != null and "zipline_routes" in world_ref.world_builder:
 				var best_zip_idx: int = -1
 				var best_zip_fwd: bool = true
 				var best_zip_target: Vector3 = Vector3.ZERO
@@ -1308,29 +1539,33 @@ func _eval_macro_rotation_decision(storm_center: Vector2, storm_rad: float, dist
 					else:
 						var to_z := best_zip_target - global_position
 						_desired_dir = Vector3(to_z.x, 0.0, to_z.z).normalized()
+						_use_storm_shortcut("zip")
 						return true
-			if world_ref.has_method("find_escape_catbus_stop"):
+			if _storm_shortcut_ok("bus") and world_ref.has_method("find_escape_catbus_stop"):
 				var esc_bus: Node3D = world_ref.call("find_escape_catbus_stop", global_position, storm_center, storm_rad) as Node3D
 				if is_instance_valid(esc_bus):
+					_use_storm_shortcut("bus")
 					var to_bus: Vector3 = esc_bus.global_position - global_position
 					if Vector2(to_bus.x, to_bus.z).length() <= 6.2 and world_ref.has_method("try_ride_catbus_express"):
 						world_ref.call("try_ride_catbus_express", self, true)
 					else:
 						_desired_dir = Vector3(to_bus.x, 0.0, to_bus.z).normalized()
 					return true
-			if world_ref.has_method("find_escape_teleporter"):
+			if _storm_shortcut_ok("tp") and world_ref.has_method("find_escape_teleporter"):
 				var esc_tp: TeleporterPad = world_ref.call("find_escape_teleporter", entity_id, global_position, storm_center, storm_rad)
 				if is_instance_valid(esc_tp):
+					_use_storm_shortcut("tp")
 					var to_tp := esc_tp.global_position - global_position
 					_desired_dir = Vector3(to_tp.x, 0.0, to_tp.z).normalized()
 					return true
-			if world_ref.has_method("find_nearest_jump_pad"):
+			if _storm_shortcut_ok("pad") and world_ref.has_method("find_nearest_jump_pad"):
 				var pad: JumpPad = world_ref.call("find_nearest_jump_pad", global_position, 42.0)
-				if is_instance_valid(pad) and pad.launch_dir.normalized().dot(to_safe) > 0.35:
+				if is_instance_valid(pad) and pad.launch_dir.normalized().dot(to_safe) > 0.35 and _is_on_the_way(pad.global_position, to_safe):
+					_use_storm_shortcut("pad")
 					var to_pad := pad.global_position - global_position
 					_desired_dir = Vector3(to_pad.x, 0.0, to_pad.z).normalized()
 					return true
-			if world_ref.world_builder != null and "sun_sail_pads" in world_ref.world_builder and not world_ref.world_builder.sun_sail_pads.is_empty():
+			if _storm_shortcut_ok("sail") and world_ref.world_builder != null and "sun_sail_pads" in world_ref.world_builder and not world_ref.world_builder.sun_sail_pads.is_empty():
 				var sail_cd: float = float(world_ref._sun_sail_cds.get(entity_id, 0.0)) if ("_sun_sail_cds" in world_ref) else 0.0
 				if sail_cd <= 0.0:
 					var best_sail_pos: Vector3 = Vector3.ZERO
@@ -1344,19 +1579,22 @@ func _eval_macro_rotation_decision(storm_center: Vector2, storm_rad: float, dist
 							best_sail_d = d_sp
 							best_sail_pos = sp_pos
 					if best_sail_d < 46.0:
+						_use_storm_shortcut("sail")
 						if best_sail_d <= 7.0 and life_state == LifeState.MOUNTED:
 							try_toggle_mount(false)
 						var to_sp := best_sail_pos - global_position
 						_desired_dir = Vector3(to_sp.x, 0.0, to_sp.z).normalized()
 						return true
-			if gale_haste_timer <= 0.0 and world_ref.has_method("find_nearest_wind_gate"):
+			if gale_haste_timer <= 0.0 and _storm_shortcut_ok("gate") and world_ref.has_method("find_nearest_wind_gate"):
 				var wg: WindGate = world_ref.call("find_nearest_wind_gate", global_position, 48.0)
 				if is_instance_valid(wg):
 					var to_wg := wg.global_position - global_position
-					if Vector3(to_wg.x, 0.0, to_wg.z).normalized().dot(to_safe) > 0.25:
+					if Vector3(to_wg.x, 0.0, to_wg.z).normalized().dot(to_safe) > 0.60:
+						_use_storm_shortcut("gate")
 						_desired_dir = Vector3(to_wg.x, 0.0, to_wg.z).normalized()
 						return true
-			_desired_dir = to_safe
+			var route_dir := _follow_zone_route(pref_c)
+			_desired_dir = route_dir if route_dir != Vector3.ZERO else to_safe
 			if life_state == LifeState.MOUNTED and mount_spur_cd <= 0.0:
 				try_mount_gallop_spur()
 			elif move_ab_cd <= 0.0 and dist_to_center > storm_rad + 6.0 and life_state == LifeState.HUMAN:
@@ -1365,6 +1603,16 @@ func _eval_macro_rotation_decision(storm_center: Vector2, storm_rad: float, dist
 				try_toggle_mount(true)
 			return true
 		return false
+
+	if _should_rotate_early():
+		ai_state = "zone_rotate"
+		var goal_c: Vector2 = get_preferred_safe_center()
+		var to_goal := Vector3(goal_c.x - global_position.x, 0.0, goal_c.y - global_position.z).normalized()
+		var detour_r := _get_storm_detour(to_goal, goal_c)
+		var route_r := _follow_zone_route(goal_c) if detour_r == Vector3.ZERO else detour_r
+		_desired_dir = route_r if route_r != Vector3.ZERO else to_goal
+		_try_mount_or_spur_for_travel(goal_c.distance_to(Vector2(global_position.x, global_position.z)), 60.0)
+		return true
 
 	# Macro World Objectives Pass: Spirit Express, Tidal Treasure, Moon-Parcel, Regional Shrines, World Bosses, Goblin, Starfall, Realm Events!
 	if should_intercept_spirit_express():
@@ -1433,7 +1681,7 @@ func _eval_macro_rotation_decision(storm_center: Vector2, storm_rad: float, dist
 	# 4a-boss. Challenge nearest alive World Boss when no rival player is closer
 	var boss_cands: Array = []
 	for wb_raw in _get_world_bosses_safe():
-		if wb_raw is Node3D and is_instance_valid(wb_raw) and bool(wb_raw.get("is_alive")):
+		if wb_raw is Node3D and is_instance_valid(wb_raw) and bool(wb_raw.get("is_alive")) and may_challenge_boss(wb_raw as Node3D):
 			boss_cands.append(wb_raw)
 	var chosen_wb: Node3D = null
 	var best_wb_d: float = 999.0
@@ -1758,6 +2006,49 @@ func _eval_duo_support_decision(storm_center: Vector2, storm_rad: float, pre_com
 	return false
 
 
+## True while this bot should gear up before looking for fights. Never for a human's partner bot or in duels.
+func is_in_loot_phase() -> bool:
+	if weapon_rarity >= 2 or GameConfig.match_mode == "duel_1v1" or GameConfig.match_pace == "explore":
+		return false
+	if _match_clock >= (LOOT_PHASE_SEC_BLITZ if GameConfig.match_pace == "blitz" else LOOT_PHASE_SEC):
+		return false
+	return not _has_human_teammate()
+
+
+## Bots leave the World Bosses alone during the opening, so a player has time to reach one: they used to solo
+## the starting bosses within seconds. Once a human has damaged a boss it is open to everyone.
+func may_challenge_boss(boss: Node3D) -> bool:
+	if _match_clock >= (LOOT_PHASE_SEC_BLITZ if GameConfig.match_pace == "blitz" else LOOT_PHASE_SEC):
+		return true
+	if GameConfig.match_pace == "explore" or _has_human_teammate():
+		return true
+	if world_ref == null or not ("combatants" in world_ref) or not ("team_damage" in boss):
+		return false
+	var dmg_by_team: Dictionary = boss.get("team_damage") as Dictionary
+	for c_raw in world_ref.combatants.values():
+		if is_instance_valid(c_raw) and not (c_raw as Combatant).is_bot and float(dmg_by_team.get((c_raw as Combatant).team_id, 0.0)) > 0.0:
+			return true
+	return false
+
+
+func _has_human_teammate() -> bool:
+	if world_ref == null or not world_ref.has_method("get_alive_teammate"):
+		return false
+	var mate: Combatant = world_ref.call("get_alive_teammate", team_id, entity_id) as Combatant
+	return is_instance_valid(mate) and not mate.is_bot
+
+
+## How far to look for a chest: across the area early on, further than usual while under-geared, close by once geared.
+func get_chest_search_range() -> float:
+	if _has_human_teammate():
+		return DEFAULT_CHEST_RANGE
+	if shards >= int(get_realm_mutator_ai_profile().get("forge_shard_min", 80)) and weapon_rarity < 3:
+		return DEFAULT_CHEST_RANGE  # rich enough to craft: head for a forge instead
+	if is_in_loot_phase():
+		return LOOT_PHASE_CHEST_RANGE
+	return UNDERGEARED_CHEST_RANGE if weapon_rarity < 2 else DEFAULT_CHEST_RANGE
+
+
 func _eval_combat_decision(storm_center: Vector2, storm_rad: float) -> bool:
 	if world_ref == null:
 		return false
@@ -1766,6 +2057,8 @@ func _eval_combat_decision(storm_center: Vector2, storm_rad: float) -> bool:
 	var cur_total := hp + armor
 	var under_fire := cur_total < _last_total_hp - 35.0
 	_last_total_hp = cur_total
+	if under_fire:
+		_retaliate_timer = LOOT_RETALIATE_SEC
 	if under_fire and _evade_react_cd <= 0.0:
 		_evade_burst_timer = 0.85
 		_evade_react_cd = 4.5
@@ -1797,6 +2090,8 @@ func _eval_combat_decision(storm_center: Vector2, storm_rad: float) -> bool:
 			enemy_scan_rad = maxf(enemy_scan_rad, 96.0)
 		else:
 			enemy_scan_rad = clampf(enemy_scan_rad * aggro_m, 34.0, 92.0)
+			if _retaliate_timer <= 0.0 and is_in_loot_phase():
+				enemy_scan_rad = LOOT_PHASE_SCAN_RANGE
 		target = world_ref.call("find_nearest_enemy", self, enemy_scan_rad)
 	if not is_instance_valid(target) and last_tactical_ping_type == "danger" and _tactical_ping_timer > 0.0 and "combatants" in world_ref:
 		var best_ping_foe: Combatant = null
@@ -2040,6 +2335,7 @@ func _eval_loot_forge_decision(storm_center: Vector2, storm_rad: float) -> bool:
 			var to_nav_p := nav_p - global_position
 			if Vector2(to_nav_p.x, to_nav_p.z).length_squared() > 0.01:
 				_desired_dir = Vector3(to_nav_p.x, 0.0, to_nav_p.z).normalized()
+			ai_state = "seek_pickup"
 			return true
 
 	# 5a-nightmarket. Cozy Tour only — gated out of BR Rule of 3!
@@ -2186,7 +2482,7 @@ func _eval_loot_forge_decision(storm_center: Vector2, storm_rad: float) -> bool:
 				return true
 
 	# 6. Loot nearby unopened chest (same-floor OR accessible 2nd-floor/balcony Gold Chest via stairs!)
-	var chest: LootChest = _find_accessible_chest(26.0)
+	var chest: LootChest = _find_accessible_chest(get_chest_search_range(), storm_center, storm_rad)
 	if is_instance_valid(chest):
 		var to_c := chest.global_position - global_position
 		var c_hdist: float = Vector2(to_c.x, to_c.z).length()
@@ -2199,12 +2495,15 @@ func _eval_loot_forge_decision(storm_center: Vector2, storm_rad: float) -> bool:
 			if world_ref.has_method("request_interact"):
 				world_ref.call("request_interact", entity_id, chest)
 		elif not _check_loot_target_blocked(c_key, chest.global_position):
-			if to_c.y > 1.65 and life_state == LifeState.MOUNTED:
+			if to_c.y > 1.65 and c_hdist < 20.0 and life_state == LifeState.MOUNTED:
 				try_toggle_mount(false)
 			var nav_c: Vector3 = _get_stair_nav_waypoint(chest.global_position)
 			var to_nav_c := nav_c - global_position
 			if Vector2(to_nav_c.x, to_nav_c.z).length_squared() > 0.01:
 				_desired_dir = Vector3(to_nav_c.x, 0.0, to_nav_c.z).normalized()
+			ai_state = "seek_chest"
+			if c_hdist >= 20.0:
+				_try_mount_or_spur_for_travel(c_hdist, 40.0)
 			return true
 
 	# 6b. Cozy Tour sky lantern altars
@@ -2667,7 +2966,7 @@ func _find_accessible_pickup(max_range: float) -> LootPickup:
 	return best
 
 
-func _find_accessible_chest(max_range: float) -> LootChest:
+func _find_accessible_chest(max_range: float, storm_center: Vector2 = Vector2.ZERO, storm_rad: float = INF) -> LootChest:
 	if world_ref == null:
 		return null
 	if world_ref.world_builder == null or not ("chests" in world_ref.world_builder):
@@ -2687,9 +2986,15 @@ func _find_accessible_chest(max_range: float) -> LootChest:
 		var diff: Vector3 = ch.global_position - global_position
 		var dy: float = absf(diff.y)
 		if dy > UPPER_LOOT_MAX_DY:
-			continue
+			# A chest standing on a hill is walkable; only height above its own ground needs climbing
+			var ch_ground: float = maxf(TerrainMath.get_height(ch.global_position.x, ch.global_position.z), GameConfig.WATER_LEVEL)
+			dy = absf(ch.global_position.y - ch_ground)
+			if dy > UPPER_LOOT_MAX_DY:
+				continue
 		var hdist: float = Vector2(diff.x, diff.z).length()
 		if hdist > max_range:
+			continue
+		if Vector2(ch.global_position.x, ch.global_position.z).distance_to(storm_center) > storm_rad - 16.0:
 			continue
 		var score: float = hdist + dy * 0.85 - (2.5 if ch.is_gold else 0.0)
 		if score < best_score:

@@ -9,7 +9,7 @@ class_name SelfUpdater
 ## RealmChickenRoyale_Windows.zip and RealmChickenRoyale.pck to a release tagged "v<BUILD_VERSION>".
 ## If a release needs a new exe too, put "[exe-update]" in its notes: the button then opens the download page.
 
-const BUILD_VERSION := "2026.12.22b"
+const BUILD_VERSION := "2026.12.23"
 const REPO := "Intelisgod/realm-chicken-royale"
 const API_LATEST := "https://api.github.com/repos/%s/releases/latest" % REPO
 const RELEASES_PAGE := "https://github.com/%s/releases/latest" % REPO

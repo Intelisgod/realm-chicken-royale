@@ -3413,6 +3413,22 @@ func _run_tests() -> void:
 	_assert(gw.world_builder.ancient_forest_tree_count >= 12 and is_instance_valid(gw.world_builder.ancient_forest_motes_emitter), "Wave 3 Biome #5 Ancient Spirit Forest: %d/16 Colossal Canopy Trees & Spirit Motes emitter verified" % gw.world_builder.ancient_forest_tree_count)
 	_assert(gw.world_builder.watchtower_ruin_count == 4 and gw.world_builder.watchtower_updraft_nodes.size() == 4, "Wave 3 Vertical Watchtower Ruins: 4 towers & 4 Updraft Crystal triggers verified")
 	_assert(gw.world_builder.viaduct_arch_count == 96, "Wave 3 Continuous Stone Viaduct Ring: %d/96 arches spawned cleanly" % gw.world_builder.viaduct_arch_count)
+	# R148-3: both halves of every viaduct pier are solid (one half used to have no collider at all)
+	var via_space: PhysicsDirectSpaceState3D = gw.world_builder.get_world_3d().direct_space_state
+	await get_tree().physics_frame
+	var via_r: float = gw.world_builder.spirit_express_orbit_radius
+	var open_piers := 0
+	for vi in range(96):
+		for v_off in [-1.0, 1.0]:
+			var v_ang: float = (float(vi) + 0.5) / 96.0 * TAU + v_off / via_r
+			var v_dir := Vector3(cos(v_ang), 0.0, sin(v_ang))
+			var v_mid: Vector3 = v_dir * via_r + Vector3(0.0, gw.world_builder.get_viaduct_deck_y(v_ang) - 5.0, 0.0)
+			var v_q := PhysicsRayQueryParameters3D.create(v_mid + v_dir * 3.0, v_mid + v_dir * 1.0)
+			v_q.hit_from_inside = true
+			var v_hit: Dictionary = via_space.intersect_ray(v_q)
+			if v_hit.is_empty() or not (v_hit["collider"] is StaticBody3D):
+				open_piers += 1
+	_assert(open_piers == 0, "R148-3 Viaduct piers are solid on both halves (%d/192 pier halves open)" % open_piers)
 
 	# Rideable Spirit Express carry & Animated Catbus
 	gw.world_builder.spirit_express_docked = false
@@ -4775,6 +4791,7 @@ func _run_tests() -> void:
 		var bot_veiled_flag: bool = r55_enemy.is_target_veiled_by_smoke(lp)
 		var bot_spread_veiled: float = r55_enemy.get_aim_spread_for_target(lp)
 		# Verify >12m lock-on break sets _smoke_veil_lost_timer > 0!
+		r55_enemy._match_clock = BotController.LOOT_PHASE_SEC  # past the loot-first opening, where 18 m would be ignored
 		r55_enemy._smoke_veil_lost_timer = 0.0
 		r55_enemy._evaluate_decision()
 		var bot_lost_lock: bool = r55_enemy._smoke_veil_lost_timer > 0.5
@@ -18579,6 +18596,10 @@ func _run_tests() -> void:
 	await _run_r144_tests(tree, gw_cozy)
 	await _run_r145_tests(tree, gw_cozy)
 	await _run_r146_tests(tree, gw_cozy)
+	await _run_r147_tests(tree, gw_cozy)
+	await _run_r148_tests(tree, gw_cozy)
+	await _run_r150_tests(tree, gw_cozy)
+	_run_r151_tests(gw_cozy)
 
 	# R69-2, R69-3 (Live TOD) & R69-5 (PracticeSandboxPanel + Zero HUD Overlap at 720p & 1080p) inside live Explore gw_cozy!
 	var sv_cozy_tod69: String = GameConfig.time_of_day
@@ -28292,7 +28313,7 @@ func _run_r132_tests(tree: SceneTree, gw_cozy: Node) -> void:
 	var churn132_ok: bool = (GameConfig.get_total_free_cosmetics_count() == 340 and GameConfig.GHIBLI_THEME_SETS.size() == 21 and GameConfig.HERO_SKIN_TONES.size() == 11)
 	_assert(ent132_ok and ent132_cnt == 10 and lh_beam_ok and churn132_ok, "R132-1 Final 10 Enterable Buildings Planar Polish (17/17 Complete, LighthouseLampBeam=%s, NULL_MAT=0) & Zero-Cosmetic-Churn verified (ok=%s cnt=%d/10)" % [str(lh_beam_ok), str(ent132_ok), ent132_cnt])
 
-	# R132-2: 2D Typography (0 ThemeDB.fallback_font -> 10 get_theme_default_font) & 100% 2D EN/TH Parity
+	# R132-2: 2D Typography (0 ThemeDB.fallback_font -> 9 get_theme_default_font; pickup messages use their own label font) & 100% 2D EN/TH Parity
 	var hud_src132 := FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://scripts/ui/game_hud.gd"))
 	var fb_cnt132: int = hud_src132.count("ThemeDB.fallback_font")
 	var def_font_cnt132: int = hud_src132.count("get_theme_default_font()")
@@ -28344,7 +28365,7 @@ func _run_r132_tests(tree: SceneTree, gw_cozy: Node) -> void:
 					forge_en_ok = false
 		fui132.close_forge()
 	GameConfig.ui_language = prev_lang132
-	_assert(fb_cnt132 == 0 and def_font_cnt132 >= 10 and scrolls_en_ok and harms_en_ok and extra_c_en_ok and i18n_en_ok and forge_en_ok, "R132-2 2D Typography (fallback_font=%d, theme_font=%d>=10) & 100%% 2D EN/TH Parity (scrolls=%s harms=%s contracts=%s i18n=%s forge=%s) verified" % [fb_cnt132, def_font_cnt132, str(scrolls_en_ok), str(harms_en_ok), str(extra_c_en_ok), str(i18n_en_ok), str(forge_en_ok)])
+	_assert(fb_cnt132 == 0 and def_font_cnt132 >= 9 and scrolls_en_ok and harms_en_ok and extra_c_en_ok and i18n_en_ok and forge_en_ok, "R132-2 2D Typography (fallback_font=%d, theme_font=%d>=9) & 100%% 2D EN/TH Parity (scrolls=%s harms=%s contracts=%s i18n=%s forge=%s) verified" % [fb_cnt132, def_font_cnt132, str(scrolls_en_ok), str(harms_en_ok), str(extra_c_en_ok), str(i18n_en_ok), str(forge_en_ok)])
 
 	# R132-3: Unified Gamepad UI (HSlider/OptionButton/SpinBox, 4 ScrollContainer follow_focus, _map_overlay B-close, HOLD X & D-Pad Perk Pick)
 	var gp_box := VBoxContainer.new()
@@ -30176,6 +30197,272 @@ func _run_r146_tests(tree: SceneTree, gw_cozy: Node) -> void:
 	await tree.process_frame
 
 
+func _run_r147_tests(tree: SceneTree, gw_cozy: Node) -> void:
+	var lp: Combatant = gw_cozy.local_player as Combatant
+	var sv := [GameConfig.match_pace, GameConfig.match_mode, lp.team_id]
+	GameConfig.match_pace = "standard"
+	GameConfig.match_mode = "solo"
+	var bots: Array[BotController] = []
+	for i in 2:
+		var nb := BotController.new()
+		nb.entity_id = 9470 + i
+		nb.team_id = 9470 + i
+		nb.class_id = "hunter"
+		nb.world_ref = gw_cozy
+		gw_cozy.add_child(nb)
+		nb.set_physics_process(false)
+		gw_cozy.combatants[nb.entity_id] = nb
+		bots.append(nb)
+	var a: BotController = bots[0]
+	var b: BotController = bots[1]
+	var base: Vector3 = lp.global_position + Vector3(0.0, 400.0, 0.0)  # nobody else in range, clear air between them
+	a.global_position = base
+	b.global_position = base + Vector3(35.0, 0.0, 0.0)
+	# R147-1: early on an under-geared bot ignores a rival at 35 m, unless it is shot at, close, geared up or the opening is over
+	var fights := func(clock: float, rarity: int, hurt: bool, dist: float) -> bool:
+		b.global_position = base + Vector3(dist, 0.0, 0.0)
+		a._match_clock = clock
+		a.weapon_rarity = rarity
+		a._retaliate_timer = 0.0
+		a._last_total_hp = a.hp + a.armor + (200.0 if hurt else 0.0)
+		return a._eval_combat_decision(Vector2.ZERO, 510.0) and a.current_combat_target == b
+	var calm: bool = fights.call(10.0, 0, false, 35.0)
+	var hit: bool = fights.call(10.0, 0, true, 35.0)
+	var close: bool = fights.call(10.0, 0, false, 12.0)
+	var geared: bool = fights.call(10.0, 2, false, 35.0)
+	var later: bool = fights.call(BotController.LOOT_PHASE_SEC + 1.0, 0, false, 35.0)
+	_assert(not calm and hit and close and geared and later, "R147-1 Loot-first opening: ignores a far rival=%s, fights when hit=%s, close=%s, geared=%s, after the opening=%s" % [str(not calm), str(hit), str(close), str(geared), str(later)])
+	# R147-2: a chest on a hill is found from below, one far above its own ground or in the storm is not
+	a.weapon_rarity = 0
+	a._match_clock = 10.0
+	var chest: LootChest = null
+	for ch_raw in gw_cozy.world_builder.chests:
+		var ch := ch_raw as LootChest
+		if not is_instance_valid(ch):
+			continue
+		if chest == null and not ch.is_opened and absf(ch.global_position.y - TerrainMath.get_height(ch.global_position.x, ch.global_position.z)) < 1.0:
+			chest = ch
+		else:
+			a._ignored_loot_targets["chest:%d" % ch.chest_id] = 99.0
+	var hill_ok := false
+	var high_ok := false
+	var storm_ok := false
+	if chest != null:
+		var cp: Vector3 = chest.global_position
+		var c2 := Vector2(cp.x, cp.z)
+		a.global_position = cp + Vector3(80.0, -15.0, 0.0)
+		hill_ok = a._find_accessible_chest(a.get_chest_search_range(), c2, 200.0) == chest
+		storm_ok = a._find_accessible_chest(a.get_chest_search_range(), c2 + Vector2(300.0, 0.0), 200.0) == null
+		chest.global_position = cp + Vector3(0.0, 12.0, 0.0)
+		high_ok = a._find_accessible_chest(a.get_chest_search_range(), c2, 200.0) == null
+		chest.global_position = cp
+	a._ignored_loot_targets.clear()
+	a.shards = 200
+	var forge_first: bool = is_equal_approx(a.get_chest_search_range(), BotController.DEFAULT_CHEST_RANGE)
+	a.shards = 0
+	_assert(hill_ok and high_ok and storm_ok and forge_first, "R147-2 Chest search: hill chest found=%s, out-of-reach skipped=%s, storm chest skipped=%s, shard-rich bot heads to a forge=%s" % [str(hill_ok), str(high_ok), str(storm_ok), str(forge_first)])
+	# R147-3: a bot far from the player keeps a combat decision pace while fighting, and the cheap pace otherwise
+	a.global_position = base
+	a._far_phys_div = 5
+	a._ai_timer = 0.0
+	a.current_combat_target = b
+	a._think(0.01)
+	var fight_t: float = a._ai_timer
+	a._ai_timer = 0.0
+	a.current_combat_target = null
+	a._think(0.01)
+	var idle_t: float = a._ai_timer
+	_assert(fight_t <= 0.44 and idle_t >= 0.80, "R147-3 Far bot decision pace: fighting %.2fs, idle %.2fs" % [fight_t, idle_t])
+	# R147-4: aim only tightens bot against bot; against a human, or for a human's partner bot, it never changes
+	b.global_position = base + Vector3(20.0, 0.0, 0.0)
+	a._match_clock = 0.0
+	var bot_early: float = a.get_aim_spread_for_target(b)
+	var hum_early: float = a.get_aim_spread_for_target(lp)
+	a._match_clock = 300.0
+	var bot_late: float = a.get_aim_spread_for_target(b)
+	var hum_late: float = a.get_aim_spread_for_target(lp)
+	a.team_id = lp.team_id
+	var partner_late: float = a.get_aim_spread_for_target(b)
+	var partner_loots: bool = a.is_in_loot_phase()
+	_assert(bot_late < bot_early * 0.5 and is_equal_approx(hum_early, hum_late) and is_equal_approx(partner_late, bot_early) and not partner_loots, "R147-4 Aim spread: bot vs bot %.2f -> %.2f, vs human %.2f -> %.2f, human's partner bot stays %.2f" % [bot_early, bot_late, hum_early, hum_late, partner_late])
+	for nb in bots:
+		gw_cozy.combatants.erase(nb.entity_id)
+		nb.queue_free()
+	GameConfig.match_pace = sv[0]
+	GameConfig.match_mode = sv[1]
+	await tree.process_frame
+
+
+class ErrorCounter extends Logger:
+	var count: int = 0
+	func _log_error(_function: String, _file: String, _line: int, _code: String, _rationale: String, _editor_notify: bool, _error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		count += 1
+
+
+func _run_r148_tests(tree: SceneTree, gw_cozy: Node) -> void:
+	var lp: Combatant = gw_cozy.local_player as Combatant
+	var sv := [GameConfig.match_pace, GameConfig.match_mode]
+	GameConfig.match_pace = "standard"
+	GameConfig.match_mode = "solo"
+	var a := BotController.new()
+	a.entity_id = 9480
+	a.team_id = 9480
+	a.class_id = "hunter"
+	a.world_ref = gw_cozy
+	gw_cozy.add_child(a)
+	a.set_physics_process(false)
+	a.set_process(false)
+	gw_cozy.combatants[a.entity_id] = a
+	# R148-1: bots leave the bosses to the player during the opening, until a human has hit one
+	var boss := WorldBoss.new()
+	a.weapon_rarity = 2  # an Epic weapon ends the loot phase, not the boss grace period
+	a._match_clock = 10.0
+	boss.team_damage = {a.team_id: 500.0}
+	var early: bool = a.may_challenge_boss(boss)
+	boss.team_damage = {lp.team_id: 50.0}
+	var joined: bool = a.may_challenge_boss(boss)
+	boss.team_damage = {}
+	a._match_clock = BotController.LOOT_PHASE_SEC + 1.0
+	var later: bool = a.may_challenge_boss(boss)
+	boss.free()
+	_assert(not early and joined and later, "R148-1 Boss grace period: bots wait=%s, join once a human hit it=%s, free after the opening=%s" % [str(not early), str(joined), str(later)])
+	# R148-2: coming back into range on a rig that never played a clip raises no animation error
+	var cam: Camera3D = a.get_viewport().get_camera_3d()
+	var errs := ErrorCounter.new()
+	var rig_ok := false
+	var real_anim: AnimationPlayer = a._human_anim
+	var fresh_anim := AnimationPlayer.new()
+	a.add_child(fresh_anim)
+	if cam != null:
+		a._human_anim = fresh_anim
+		a.global_position = cam.global_position + Vector3(10.0, 0.0, 0.0)
+		a._bot_lod_ultradist = true
+		a._bot_lod_accum = 1.0
+		OS.add_logger(errs)
+		a._update_bot_distance_lod(0.01)
+		OS.remove_logger(errs)
+		rig_ok = not a._bot_lod_ultradist
+		a._human_anim = real_anim
+	_assert(rig_ok and errs.count == 0, "R148-2 Distant bot resumes without an animation error (resumed=%s, errors=%d)" % [str(rig_ok), errs.count])
+	gw_cozy.combatants.erase(a.entity_id)
+	a.queue_free()
+	GameConfig.match_pace = sv[0]
+	GameConfig.match_mode = sv[1]
+	await tree.process_frame
+
+
+func _run_r150_tests(tree: SceneTree, gw_cozy: Node) -> void:
+	# R150-1: building terraces sit level with the hills around them on any seed (they used to be pits up to 16 m deep)
+	var seed_now: int = TerrainMath._initialized_seed
+	var worst_off := 0.0
+	var worst_name := ""
+	for sd in [1, 2, 3, 4, 5, 6, 7, 8]:
+		TerrainMath.init_seed(sd)
+		for key in TerrainMath.FITTED_TERRACES:
+			var spec: Dictionary = TerrainMath.FITTED_TERRACES[key]
+			var c: Vector2 = spec["pos"]
+			var ring := 0.0
+			for ai in 24:
+				var rp := c + Vector2.from_angle(TAU * float(ai) / 24.0) * (float(spec["flat_r"]) + 10.0)
+				ring += TerrainMath.get_height(rp.x, rp.y) / 24.0
+			var off: float = ring - TerrainMath.get_height(c.x, c.y)
+			if off > worst_off:
+				worst_off = off
+				worst_name = "%s seed %d" % [key, sd]
+	TerrainMath.init_seed(seed_now)
+	_assert(worst_off < 3.0, "R150-1 No building sits in a pit: slopes around it rise at most %.1f m on average (%s)" % [worst_off, worst_name])
+	# R150-2: from inside a village building a bot gets a way out through the door and on to the zone
+	var grid: Node = gw_cozy.zone_route_grid
+	var inside := 0
+	var solved := 0
+	if is_instance_valid(grid):
+		await tree.physics_frame
+		grid.scan_step(20000000)
+		for bld in gw_cozy.world_builder.find_children("EnterableHeroBuilding_*", "Node3D", true, false):
+			await tree.physics_frame
+			var spot: Vector3 = (bld as Node3D).global_position + Vector3(0.0, 0.5, 0.0)
+			if grid.is_open(Vector2(spot.x, spot.z)) or Vector2(spot.x, spot.z).length() > 360.0:
+				continue
+			inside += 1
+			var rt: Dictionary = grid.get_route(spot, Vector2(0.0, 60.0))
+			if int(rt.get("exit_count", 0)) > 0:
+				solved += 1
+	_assert(inside >= 6 and solved >= int(ceil(float(inside) * 0.8)), "R150-2 Way out of buildings found: %d of %d" % [solved, inside])
+	# R150-3: a bot that makes no progress in the storm drops its shortcut and tries another way; one that moves keeps going
+	var bot := BotController.new()
+	bot.entity_id = 9500
+	bot.team_id = 9500
+	bot.class_id = "hunter"
+	bot.world_ref = null
+	gw_cozy.add_child(bot)
+	bot.set_physics_process(false)
+	bot.set_process(false)
+	bot.global_position = Vector3(200.0, TerrainMath.get_height(200.0, 0.0) + 1.0, 0.0)
+	bot._get_storm_detour(Vector3.LEFT, Vector2.ZERO)
+	bot._use_storm_shortcut("pad")
+	bot._storm_check_t -= BotController.STORM_PROGRESS_WINDOW + 0.1
+	bot.global_position.x -= 12.0
+	var moving_ok: bool = bot._get_storm_detour(Vector3.LEFT, Vector2.ZERO) == Vector3.ZERO and bot._storm_shortcut_ok("pad")
+	bot._storm_check_t -= BotController.STORM_PROGRESS_WINDOW + 0.1
+	var detour: Vector3 = bot._get_storm_detour(Vector3.LEFT, Vector2.ZERO)
+	_assert(moving_ok and detour != Vector3.ZERO and not bot._storm_shortcut_ok("pad"), "R150-3 Storm escape: progress keeps the plan=%s, being stuck gives a detour=%s and drops the shortcut" % [str(moving_ok), str(detour != Vector3.ZERO)])
+	bot.queue_free()
+	# R150-7: a bot that updates every 5th physics frame covers the same ground as one that updates every frame
+	var runner := BotController.new()
+	runner.entity_id = 9501
+	runner.team_id = 9501
+	runner.class_id = "hunter"
+	runner.world_ref = null
+	gw_cozy.add_child(runner)
+	runner.set_physics_process(false)
+	runner.set_process(false)
+	var ran: Array[float] = []
+	for div in [1, 5]:
+		runner.global_position = Vector3(0.0, 400.0, 0.0)
+		await tree.physics_frame
+		runner.velocity = Vector3.ZERO
+		for k in int(60.0 / float(div)):
+			runner._desired_dir = Vector3.RIGHT
+			runner._ai_timer = 99.0
+			runner._stuck_recover_timer = 0.0
+			runner._far_phys_eval_cd = 99.0
+			runner._far_phys_div = 1
+			runner._far_phys_accum = float(div - 1) / 60.0
+			runner._physics_process(1.0 / 60.0)
+		ran.append(runner.global_position.x)
+	runner.queue_free()
+	_assert(ran[0] > 3.0 and absf(ran[1] / maxf(0.01, ran[0]) - 1.0) < 0.2, "R150-7 Distant bots run at full speed: %.1f m per second near, %.1f m far" % [ran[0], ran[1]])
+	# R150-4: world labels stop growing on screen when the camera is close, and keep their size far away
+	var scaler: Script = load("res://scripts/world/world_label_scaler.gd")
+	var cam := Camera3D.new()
+	cam.fov = 70.0
+	gw_cozy.add_child(cam)
+	cam.global_transform = Transform3D(Basis.IDENTITY, Vector3(0.0, 300.0, 0.0))
+	var near_k: float = scaler.near_factor(cam, Vector3(0.0, 300.0, -1.2), 0.245, 1.9)
+	var far_k: float = scaler.near_factor(cam, Vector3(0.0, 300.0, -25.0), 0.245, 1.9)
+	cam.queue_free()
+	_assert(near_k < 0.4 and is_equal_approx(far_k, 1.0), "R150-4 World label size: %.2f at 1.2 m, %.2f at 25 m" % [near_k, far_k])
+	# R150-5: minimap names stay inside the frame and off each other
+	var layout: Script = load("res://scripts/ui/map_name_layout.gd")
+	var used_names: Array[Rect2] = []
+	var edge: Rect2 = layout.fit(Vector2(150.0, 150.0), used_names, 92.0, Vector2(140.0, 60.0), 8, true)
+	used_names.append(edge)
+	var second: Rect2 = layout.fit(Vector2(150.0, 150.0), used_names, 60.0, Vector2(120.0, 60.0), 8, true)
+	var names_ok: bool = edge.position.x >= 0.0 and edge.end.x <= 150.0 and not second.intersects(edge)
+	_assert(names_ok, "R150-5 Minimap names: edge name spans %.0f-%.0f of 150, second name kept clear" % [edge.position.x, edge.end.x])
+	# R150-6: pickup messages show in full
+	var hud: Node = gw_cozy.hud
+	var toast_ok := false
+	if hud != null:
+		hud.push_loot_pickup_toast("🏆 Golden Chicken Trophy (+50 Shards)")
+		var box: Node = hud._loot_toast_container
+		var tl := box.get_child(box.get_child_count() - 1).get_child(0) as Label
+		var need: float = tl.get_theme_font("font").get_string_size(tl.text, HORIZONTAL_ALIGNMENT_RIGHT, -1, tl.get_theme_font_size("font_size")).x
+		toast_ok = tl.custom_minimum_size.x >= need
+	_assert(toast_ok, "R150-6 Pickup message is as wide as its text")
+	await tree.process_frame
+
+
 func _run_smoke_tests() -> void:
 	var t0_ms: int = Time.get_ticks_msec()
 	var tree := get_tree()
@@ -30272,3 +30559,33 @@ func _run_smoke_tests() -> void:
 	else:
 		print("ALL SMOKE CHECKS PASSED")
 		tree.quit(0)
+
+
+func _run_r151_tests(gw_cozy: Node) -> void:
+	# R151-1: a boss never collides with walk-through pavilion roofs (its body sat inside one: up to 11 ms per move)
+	var roofs: Array = gw_cozy.get_tree().get_nodes_in_group("roof_only_body")
+	var probe := WorldBoss.new()
+	probe.position = Vector3(0.0, 300.0, 0.0)
+	gw_cozy.add_child(probe)
+	probe.set_physics_process(false)
+	var skipped: Array = probe.get_collision_exceptions()
+	var all_skipped := true
+	for r in roofs:
+		all_skipped = all_skipped and skipped.has(r)
+	probe.queue_free()
+	_assert(roofs.size() > 0 and all_skipped, "R151-1 Bosses ignore all %d walk-through pavilion roofs" % roofs.size())
+	# R151-2: models that are built mid-match stay in memory instead of being read from disk for every bot
+	var kept: Array = gw_cozy._match_assets.kept
+	var want: Array[String] = ["res://assets/models/custom/chicken_royal.glb", "res://assets/models/custom/loot_orb.glb", "res://assets/models/props/bottle_A_green.glb", "res://assets/models/custom/mythic_dragon_chest.glb"]
+	for m in GameConfig.MOUNT_SKINS.values():
+		want.append(String(m.get("horse_model", "res://assets/models/mounts/Horse.glb")))
+	for cls in GameConfig.CLASSES.values():
+		want.append(String(cls["weapon_model"]))
+	var kept_paths := {}
+	for res in kept:
+		kept_paths[(res as Resource).resource_path] = true
+	var missing := ""
+	for w in want:
+		if not kept_paths.has(w):
+			missing += w.get_file() + " "
+	_assert(missing.is_empty(), "R151-2 Mid-match models kept in memory: %d files, missing: %s" % [kept.size(), missing if missing != "" else "none"])

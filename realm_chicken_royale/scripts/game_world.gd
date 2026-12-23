@@ -1,5 +1,9 @@
 extends Node3D
 
+const WorldLabelScaler := preload("res://scripts/world/world_label_scaler.gd")
+const ZoneRouteGrid := preload("res://scripts/world/zone_route_grid.gd")
+const MatchAssetKeeper := preload("res://scripts/world/match_asset_keeper.gd")
+
 const BOT_NAMES := WorldStaticTables.BOT_NAMES
 const CLASS_KEYS := ["warrior", "mage", "assassin", "hunter"]
 const ENEMY_SQUAD_TINTS := WorldStaticTables.ENEMY_SQUAD_TINTS
@@ -331,6 +335,8 @@ var _soot_goblin_coin_accum: float = 0.0
 var _soot_goblin_giggle_cd: float = 6.5
 var _soot_goblin_sync_accum: float = 0.0
 var _soot_goblin_label: Label3D = null
+var zone_route_grid: Node = null  # walking map for bots, host only
+var _match_assets := MatchAssetKeeper.new()
 var _soot_goblin_visual: Node3D = null
 var _soot_goblin_aura: Node3D = null
 var _soot_goblin_net_pos: Vector3 = Vector3.ZERO
@@ -434,12 +440,15 @@ func _ready() -> void:
 	_balloon_drop_cd = 52.0 if (is_std or is_explore) else 18.0
 	weather_timer = 75.0 if (is_std or is_explore) else 35.0
 	current_weather_id = "clear"
+	add_child(WorldLabelScaler.new())
+	_match_assets.begin()
 	_ensure_vfx_pool()
 	_init_parallel_contract_slots()
 	weather_name_thai = String(DYNAMIC_WEATHER_META["clear"]["thai"])
 	_setup_world()
 	_setup_ui()
 	_spawn_all_combatants()
+	_match_assets.finish()
 	if is_instance_valid(local_player):
 		var start_bid := TerrainMath.get_biome_id(local_player.global_position.x, local_player.global_position.z)
 		if not start_bid.is_empty():
@@ -521,6 +530,12 @@ func _setup_world() -> void:
 				tp.world_ref = self
 				if tp.prop_kind != "training_dummy" and not tp.detonated.is_connected(on_tactical_barrel_detonated):
 					tp.detonated.connect(on_tactical_barrel_detonated)
+
+	if world_builder._terrain_height_grid.size() == 321 * 321 and (not NetworkManager.is_networked or multiplayer.is_server()):
+		zone_route_grid = ZoneRouteGrid.new()
+		zone_route_grid.name = "ZoneRouteGrid"
+		add_child(zone_route_grid)
+		zone_route_grid.setup(world_builder._terrain_height_grid, world_builder.get_node_or_null("TerrainCollision") as CollisionObject3D)
 
 	storm_zone = StormZone.new()
 	storm_zone.name = "StormZone"
@@ -8503,6 +8518,7 @@ func _spawn_training_dummy_number_local(pos: Vector3, amount: int, is_headshot: 
 	if DisplayServer.get_name() == "headless":
 		return
 	var lbl := Label3D.new()
+	lbl.name = "PooledLabel3D_dummy"
 	if is_headshot:
 		lbl.text = "HEADSHOT! %d" % amount
 		lbl.font_size = 66

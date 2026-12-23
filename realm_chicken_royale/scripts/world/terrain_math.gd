@@ -60,6 +60,21 @@ const LANDMARK_FLAT_TERRACES := [
 	{"id": "yuzu_onsen_hot_spring", "pos": Vector2(316.8, 9.6), "height": 6.6, "flat_r": 10.2, "blend_r": 18.2},
 ]
 
+# Round 150: building terraces follow the hills of the current seed. A fixed height left buildings in pits up to 16 m deep.
+# "height" is the old fixed height; neighbours that share a slope (observatory_1, onsen) move with it by up to 3 m.
+const FITTED_TERRACES := {
+	"bakery": {"pos": KIKI_BAKERY_POS, "height": 4.6, "flat_r": 11.0},
+	"bath": {"pos": BATHHOUSE_ANNEX_POS, "height": 7.2, "flat_r": 11.0},
+	"clocktower": {"pos": ENTERABLE_CLOCKTOWER_POS, "height": 4.8, "flat_r": 11.5},
+	"koriko": {"pos": ENTERABLE_KORIKO_INN_POS, "height": 5.8, "flat_r": 11.5},
+	"kodama": {"pos": ENTERABLE_KODAMA_TREEHOUSE_POS, "height": 5.8, "flat_r": 10.5},
+	"tea_inn": {"pos": ENTERABLE_DESERT_TEA_INN_POS, "height": 6.2, "flat_r": 10.5},
+	"greenhouse": {"pos": Vector2(86.0, -138.0), "height": 2.6, "flat_r": 9.8},
+	"windmill": {"pos": Vector2(148.0, -102.0), "height": 5.4, "flat_r": 9.8},
+}
+const FITTED_TERRACE_BLEND: float = 16.0
+const FITTED_TERRACE_FOLLOWERS := {"starlight_observatory_1": "windmill", "yuzu_onsen_hot_spring": "bath"}
+
 const RIVER_WAYPOINTS := [
 	Vector2(-150.0, -135.0),
 	Vector2(-104.0, -136.0),
@@ -105,6 +120,8 @@ static var _noise_main: FastNoiseLite
 static var _noise_detail: FastNoiseLite
 static var _initialized_seed: int = -1
 static var _bridge_approach_cache: Array[Dictionary] = []
+static var _fitted_level: Dictionary = {}
+static var _fitting_terraces: bool = false
 
 
 static func _get_river_axis_at(pos2: Vector2) -> Dictionary:
@@ -176,6 +193,32 @@ static func init_seed(seed_val: int) -> void:
 	_noise_detail.noise_type = FastNoiseLite.TYPE_SIMPLEX
 	_noise_detail.frequency = 0.018
 	_noise_detail.fractal_octaves = 2
+	_fit_building_terraces()
+
+
+## Sets each building terrace to the average height of the slope around it (read-only afterwards, so threads can sample).
+static func _fit_building_terraces() -> void:
+	_fitting_terraces = true
+	var levels := {}
+	for key in FITTED_TERRACES:
+		var spec: Dictionary = FITTED_TERRACES[key]
+		var c: Vector2 = spec["pos"]
+		var sum := 0.0
+		for ring in 3:
+			for a in 24:
+				var p := c + Vector2.from_angle(TAU * float(a) / 24.0) * (float(spec["flat_r"]) + 3.0 + float(ring) * 6.0)
+				sum += get_height(p.x, p.y)
+		levels[key] = maxf(sum / 72.0, GameConfig.WATER_LEVEL + 4.4)
+	_fitted_level = levels
+	_fitting_terraces = false
+
+
+static func _apply_fitted_terrace(h: float, pos2: Vector2, key: String) -> float:
+	var spec: Dictionary = FITTED_TERRACES[key]
+	var d: float = pos2.distance_to(spec["pos"] as Vector2) - float(spec["flat_r"])
+	if d >= FITTED_TERRACE_BLEND:
+		return h
+	return lerpf(h, float(_fitted_level[key]), _smoothstep01(1.0 - d / FITTED_TERRACE_BLEND))
 
 
 static func _ensure_init() -> void:
@@ -490,42 +533,12 @@ static func get_height(x: float, z: float) -> float:
 			var basin_t := _smoothstep01(1.0 - (cal_d - 34.0) / 5.0)
 			h = lerpf(h, 6.2, basin_t)
 
-	# Round 53 Enterable Mini-POIs Phase 2: flat terraces for Kiki's Seaside Bakery & Spirit Onsen Bathhouse Annex!
-	var bakery_d := pos2.distance_to(KIKI_BAKERY_POS)
-	if bakery_d < 22.0:
-		var bkt := _smoothstep01(1.0 - (bakery_d - 11.0) / 11.0)
-		h = lerpf(h, 4.6, bkt)
+	if _fitting_terraces:
+		return h
 
-	var bath_d := pos2.distance_to(BATHHOUSE_ANNEX_POS)
-	if bath_d < 22.0:
-		var bat := _smoothstep01(1.0 - (bath_d - 11.0) / 11.0)
-		h = lerpf(h, 7.2, bat)
-
-	# Round 62 Enterable Buildings Phase 6: dry flat scenic terraces for #16 Sunstone Clocktower & #17 Koriko Seaside Inn!
-	var clock_d: float = pos2.distance_to(ENTERABLE_CLOCKTOWER_POS)
-	if clock_d < 20.5:
-		var clt: float = _smoothstep01(1.0 - (clock_d - 11.5) / 9.0)
-		var clock_h: float = maxf(4.8, GameConfig.WATER_LEVEL + 6.6)
-		h = lerpf(h, clock_h, clt)
-
-	var koriko_d: float = pos2.distance_to(ENTERABLE_KORIKO_INN_POS)
-	if koriko_d < 22.0:
-		var krt: float = _smoothstep01(1.0 - (koriko_d - 11.5) / 10.5)
-		var koriko_h: float = maxf(5.8, GameConfig.WATER_LEVEL + 7.6)
-		h = lerpf(h, koriko_h, krt)
-
-	# Round 57 / R64 Pass 2: Dry flat scenic terraces (r=10.5m flat, 19.5m outer blend) for #14 Kodama Treehouse & #15 Desert Tea Inn so doorways never bury!
-	var kodama_d: float = pos2.distance_to(ENTERABLE_KODAMA_TREEHOUSE_POS)
-	if kodama_d < 19.5:
-		var kdt: float = _smoothstep01(1.0 - (kodama_d - 10.5) / 9.0)
-		var kodama_h: float = maxf(5.8, GameConfig.WATER_LEVEL + 7.6)
-		h = lerpf(h, kodama_h, kdt)
-
-	var tea_d: float = pos2.distance_to(ENTERABLE_DESERT_TEA_INN_POS)
-	if tea_d < 19.5:
-		var tdt: float = _smoothstep01(1.0 - (tea_d - 10.5) / 9.0)
-		var tea_h: float = maxf(6.2, GameConfig.WATER_LEVEL + 8.0)
-		h = lerpf(h, tea_h, tdt)
+	# Level ground for the enterable buildings: bakery, bathhouse annex, clocktower, Koriko inn, treehouse, tea inn.
+	for fit_key in ["bakery", "bath", "clocktower", "koriko", "kodama", "tea_inn"]:
+		h = _apply_fitted_terrace(h, pos2, fit_key)
 
 	# Round 63: Dry flat scenic hilltop terraces (r=8.0m flat, 16.0m smooth blend) for the 3 Moon-Festival Sky Lantern Release Altars!
 	for sl_raw in SKY_LANTERN_ALTAR_TERRACES:
@@ -547,19 +560,8 @@ static func get_height(x: float, z: float) -> float:
 			var ww_h: float = maxf(float(ww_cfg["height"]), GameConfig.WATER_LEVEL + 3.5)
 			h = lerpf(h, ww_h, ww_t)
 
-	# Dry scenic garden terrace for Enterable Spirit Greenhouse (86, -138) so all 4 corners & both doorways stay cleanly dry & flush!
-	var sgh_d: float = pos2.distance_to(Vector2(86.0, -138.0))
-	if sgh_d < 17.5:
-		var sgh_t: float = _smoothstep01(1.0 - (sgh_d - 9.8) / 7.7)
-		var sgh_h: float = maxf(2.6, GameConfig.WATER_LEVEL + 4.4)
-		h = lerpf(h, sgh_h, sgh_t)
-
-	# Dry scenic hilltop terrace for Enterable Sunflower Windmill Cottage (148, -102) so +Z doorway stays 100% clear across all seeds!
-	var wm_d: float = pos2.distance_to(Vector2(148.0, -102.0))
-	if wm_d < 17.5:
-		var wm_t: float = _smoothstep01(1.0 - (wm_d - 9.8) / 7.7)
-		var wm_h: float = maxf(5.4, GameConfig.WATER_LEVEL + 7.2)
-		h = lerpf(h, wm_h, wm_t)
+	h = _apply_fitted_terrace(h, pos2, "greenhouse")
+	h = _apply_fitted_terrace(h, pos2, "windmill")
 
 	# Round 91: Flat scenic plateau terraces for StarlightObservatory_0/1 & YuzuOnsenHotSpring!
 	# River guard keeps the adjacent NW river channel 100% open & wet while keeping observatory floors/columns & onsen pool dead-flat.
@@ -573,6 +575,10 @@ static func get_height(x: float, z: float) -> float:
 			var lt_t: float = _smoothstep01(1.0 - (lt_d - lt_flat) / maxf(1.0, lt_blend - lt_flat))
 			var riv_guard: float = _smoothstep01((rd_riv - 5.4) / 5.0)
 			var lt_h: float = maxf(float(lt["height"]), GameConfig.WATER_LEVEL + 3.2)
+			if FITTED_TERRACE_FOLLOWERS.has(lt["id"]):
+				var lead: String = FITTED_TERRACE_FOLLOWERS[lt["id"]]
+				var lead_shift: float = float(_fitted_level[lead]) - float(FITTED_TERRACES[lead]["height"])
+				lt_h = maxf(lt_h + clampf(lead_shift, -3.0, 3.0), GameConfig.WATER_LEVEL + 3.2)
 			h = lerpf(h, lt_h, lt_t * riv_guard)
 
 	return h

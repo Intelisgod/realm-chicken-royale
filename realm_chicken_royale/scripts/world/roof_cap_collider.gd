@@ -81,6 +81,7 @@ static func cap_all(world_root: Node3D) -> int:
 			# no collider at all (walk-through pavilion/stop): roof-only body above head height, inside stays open
 			best = StaticBody3D.new()
 			best.name = "RoofOnlyBody"
+			best.add_to_group("roof_only_body")
 			(g[0] as Node).get_parent().add_child(best)
 			var top_local: float = (_chain(best).affine_inverse() * Vector3(0.0, gab.position.y + 2.6, 0.0)).y
 			add_cap(g[0], best, "%s|roofonly|%s" % [g[0].scene_file_path, str(_chain(best).affine_inverse() * _chain(g[0])).md5_text()], top_local)
